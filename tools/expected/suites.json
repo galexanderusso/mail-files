@@ -1,0 +1,30 @@
+{
+ "quick": [
+  "test1",
+  "test2"
+ ],
+ "full": [
+  "test1",
+  "test2",
+  "test3",
+  "test4",
+  "test5",
+  "test6",
+  "test7",
+  "test8",
+  "test9",
+  "test10"
+ ],
+ "suites": {
+  "test1": 134,
+  "test2": 263,
+  "test3": 67,
+  "test4": 359,
+  "test5": 19,
+  "test6": 71,
+  "test7": 43,
+  "test8": 53,
+  "test9": 37,
+  "test10": 68
+ }
+}

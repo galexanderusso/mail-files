@@ -1,0 +1,14 @@
+{
+  "name": "mail-files-connector",
+  "version": "1.3.1",
+  "private": true,
+  "author": "Gustavo Alexander-Russo",
+  "license": "MIT",
+  "description": "Local connector between Claude and the mail that Apple Mail has stored on this Mac",
+  "type": "module",
+  "main": "server/index.js",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

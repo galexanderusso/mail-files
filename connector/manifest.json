@@ -1,0 +1,177 @@
+{
+  "manifest_version": "0.3",
+  "name": "mail-files",
+  "display_name": "Mail Files",
+  "version": "1.3.1",
+  "description": "Read, search and export the mail that Apple Mail has stored on this Mac, prepare drafts, and mark, move or delete messages with your permission. It cannot send.",
+  "long_description": "Connects Claude to the mail that Apple Mail keeps on this Mac. Finds messages by sender, recipient, domain, subject, date, attachment and by words inside them, across all accounts, sent and received. Reads a message or a whole thread, gathers everything exchanged with a list of people or domains in date order, saves attachments exactly as they were sent, and exports messages as .eml (the record copy; it says for each message whether it is the file as Mail stored it or was put together from parts) and as PDF. For all of this it reads Mail's own files directly and never writes to them: it works from a private copy of Mail's index kept in its own data folder, so reading works whether Mail is open or closed and puts no load on Mail. It can also prepare a new, reply or forward draft and leave it in Drafts for you to send yourself, mark messages as read or flagged, and move messages or move them to the Trash. Those are done by asking the Mail application, one small request at a time, and only while Mail is open. Moving and deleting need your approval each time, as a click in a window on this Mac after a preview; deleting means moving to the Trash, and nothing is ever erased. The connector cannot send mail: it has no function for it. Saved attachments are marked as having come from outside, as Mail marks them, so that macOS asks before a saved program is opened. Every action is written to an access log on this Mac. It makes no network connections and never handles passwords. It needs Full Disk Access for Claude (System Settings, Privacy & Security), because macOS protects Mail's folder, and permission to control Mail for drafts and changes. Until its self-check has passed on your Mac, drafts and changes are switched off and the connector only reads.",
+  "author": {
+    "name": "Gustavo Alexander-Russo"
+  },
+  "license": "MIT",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
+      "env": {
+        "MAILFILES_DATA_DIR": "${user_config.data_folder}",
+        "MAILFILES_NO_INDEX": "${user_config.no_index}",
+        "MAILFILES_BACKGROUND_INDEX": "${user_config.background_index}",
+        "MAILFILES_ATTACHMENTS": "${user_config.read_attachments}",
+        "MAILFILES_INCLUDE_OFF": "${user_config.include_switched_off}",
+        "MAILFILES_TRESORIT_CLOSED": "${user_config.tresorit_closed}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "mail_list_accounts",
+      "description": "List the mail accounts on this Mac and their mailboxes"
+    },
+    {
+      "name": "mail_search",
+      "description": "Find messages by sender, recipient, domain, subject, date, attachment or words inside"
+    },
+    {
+      "name": "mail_recent",
+      "description": "Show recent, unread or flagged mail"
+    },
+    {
+      "name": "mail_read_message",
+      "description": "Read one message with its text and list of attachments"
+    },
+    {
+      "name": "mail_read_attachment",
+      "description": "Read the text of one attachment (PDF, Word, Excel, PowerPoint, text). Saves nothing"
+    },
+    {
+      "name": "mail_read_thread",
+      "description": "Read every message of a thread, oldest first"
+    },
+    {
+      "name": "mail_correspondence",
+      "description": "Gather everything exchanged with a list of people or domains, threads kept together"
+    },
+    {
+      "name": "mail_list_attachments",
+      "description": "List the attachments of messages, with size and whether they are on this Mac"
+    },
+    {
+      "name": "mail_save_attachments",
+      "description": "Save attachments to Downloads, the Desktop or a named folder"
+    },
+    {
+      "name": "mail_export_messages",
+      "description": "Export messages as .eml and as PDF, one each or a whole correspondence in one PDF"
+    },
+    {
+      "name": "mail_create_draft",
+      "description": "Create a new, reply or forward draft in Mail and leave it in Drafts. Never sends"
+    },
+    {
+      "name": "mail_set_status",
+      "description": "Mark messages as read or unread, set or clear their flag"
+    },
+    {
+      "name": "mail_move_messages",
+      "description": "Move or archive messages, only with your approval in a window on this Mac"
+    },
+    {
+      "name": "mail_delete_messages",
+      "description": "Move messages to the Trash, only with your approval in a window on this Mac. Never erases"
+    },
+    {
+      "name": "mail_create_mailbox",
+      "description": "Make new mailboxes, one or up to 10 at once, at the top level of a mail account or inside a mailbox of it: by Mail's scripting on iCloud, Google and other IMAP accounts (on those at the top level only), through Mail's own window \"New Mailbox\" on an Exchange account; after a preview and a click on the Mac"
+    },
+    {
+      "name": "mail_rename_mailbox",
+      "description": "Rename a mailbox at the top level of an iCloud, Google or other IMAP account, after a preview and a click on the Mac; on an Exchange account it gives the identifier for the Microsoft 365 connector"
+    },
+    {
+      "name": "mail_delete_mailbox",
+      "description": "Delete empty mailboxes, one or up to 10 at once, on iCloud, Google and Exchange accounts, through Mail's own menu item \"Delete Mailbox\u2026\", after a preview and a click on the Mac. Cannot be undone; never a mailbox that holds a message or another mailbox"
+    },
+    {
+      "name": "mail_mailbox_server_id",
+      "description": "Reads only: a mailbox's identifier on the Exchange server, in the form the Microsoft 365 connector takes"
+    },
+    {
+      "name": "mail_fetch_missing",
+      "description": "Counts what Mail has not downloaded and, with your yes, brings it down in the background; changes nothing in Mail"
+    },
+    {
+      "name": "mail_connector_status",
+      "description": "Show the connector's setup, the accounts covered and the search index"
+    },
+    {
+      "name": "mail_access_log",
+      "description": "Show recent lines of the access log"
+    },
+    {
+      "name": "mail_preflight",
+      "description": "Self-check on this computer; drafts and changes stay off until it passes. Changes nothing in Mail"
+    }
+  ],
+  "keywords": [
+    "mail",
+    "email",
+    "search",
+    "export",
+    "attachments"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ],
+    "runtimes": {
+      "node": ">=22.13.0"
+    }
+  },
+  "user_config": {
+    "data_folder": {
+      "type": "directory",
+      "title": "Connector data folder",
+      "description": "Where the access log, the search index and the private copy of Mail's index are kept. Leave empty for a folder named MailFilesConnector in your home folder. It must be on this Mac's own disk, not in iCloud or another synced folder.",
+      "required": false
+    },
+    "no_index": {
+      "type": "string",
+      "title": "Do not index (optional)",
+      "description": "Accounts and mailboxes that are never read into the search index and never searched, separated by semicolons. An entry is the name of an account, or an account and a mailbox. Example: Old Account; Work/Archive/2019. Left empty, nothing is kept out.",
+      "required": false
+    },
+    "background_index": {
+      "type": "boolean",
+      "title": "Read messages in the background for fast search",
+      "description": "When on, the connector reads each message once and keeps its text in the data folder, so that searching for words inside messages is quick. It starts after the self-check has passed on this Mac.",
+      "default": true,
+      "required": false
+    },
+    "read_attachments": {
+      "type": "boolean",
+      "title": "Also read the words inside attachments",
+      "description": "When on, the text of attached documents (PDF with text in it, Word, Excel, PowerPoint, plain text, CSV, RTF, HTML) is read into the search index too, so that a search by words also finds a message by what stands in its attachment. Scanned pages and pictures are not read. Switched off, the words of attachments are taken out of the index again.",
+      "default": true,
+      "required": false
+    },
+    "include_switched_off": {
+      "type": "boolean",
+      "title": "Also cover accounts that are switched off in Mail",
+      "description": "Mail left on this Mac by an account that is switched off in Mail is normally ignored. Switch this on to cover it all the same.",
+      "default": false,
+      "required": false
+    },
+    "tresorit_closed": {
+      "type": "string",
+      "title": "Folders in Tresorit closed to Mail Files (optional)",
+      "description": "Folders inside Tresorit in which Mail Files saves nothing and from which it attaches nothing, separated by semicolons. Each begins with the name of its tresor, for example: Vault/Passwords; Archive tresor. If left empty, no folder is closed.",
+      "required": false
+    }
+  }
+}
