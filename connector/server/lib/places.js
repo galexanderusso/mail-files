@@ -1,6 +1,6 @@
 // Where exported messages and saved attachments may be put, and the names they are given. The connector writes
 // only into folders the user could reach in Finder: never into Mail's own folder, the Library, hidden folders,
-// applications or its own data folder.
+// applications, its own data folder or the working folder of another connector.
 // Tresorit (revision 3 of the brief, 27 November 2026): a folder inside a tresor, under "Tresors" in the home
 // folder, is a place like any other, with guards of its own: never the top level beside the tresors, never a
 // folder that the settings close to Mail Files, never over a file, and no name that Tresorit does not sync. The
@@ -15,6 +15,9 @@ import { unusableNameReason, foldPlace } from './tresorit-names.js';
 const fold = (p) => p.normalize('NFC').toLowerCase();
 const under = (p, base) => { const a = fold(p); const b = fold(base); return a === b || a.startsWith(b + path.sep); };
 const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+// (1.4.0-rc.4) The working folders of the connectors, by their usual names in the home folder: they hold logs, indexes and
+// settings, and nothing is saved into them. (A file may still be attached from one: the transfer folder of Tresorit Files.)
+const CONNECTOR_FOLDERS = ['TresoritConnector', 'MacFilesConnector', 'MailFilesConnector', 'LedgerFilesConnector', 'RustDataSearch'];
 const PACKAGE = /\.(app|photoslibrary|musiclibrary|tvlibrary|imovielibrary|aplibrary|lrcat|lrdata|keychain|keychain-db|agilekeychain|opvault|kdbx|mbox)$/i;
 
 // Where a path really leads, whether or not it exists yet: links are followed in the part that exists.
@@ -31,7 +34,9 @@ function whereItLeads(norm) {
 
 // `tresorit`: the other views of Tresorit on this Mac (under Library/CloudStorage), which stay closed.
 // `closed`: folders inside Tresorit that are closed to Mail Files, as paths that begin with the name of the tresor.
-export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = [], volumes = '/Volumes' }) {
+// (1.5.3, point 5) `noted`: the closed folders come from the note of the settings, the setting itself came back empty. `unsure`: why it is not known which
+// folders are closed (then nothing goes into Tresorit or comes from it). `used`: called when a place inside Tresorit is allowed.
+export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = [], noted = false, unsure = '', used = () => {}, volumes = '/Volumes' }) {
   const realHome = realOf(home) || path.normalize(home);
   const real = (p) => realOf(p) || path.normalize(p);
   const tresNamed = path.join(realHome, 'Tresors'); const tres = real(tresNamed); // the tresors lie directly inside it
@@ -50,7 +55,7 @@ export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = 
     if (rel.some((x) => PACKAGE.test(x))) return 'it is an application or the private store of an application';
     const folded = rel.map((x) => foldPlace(x));
     const hit = shut.find((c) => c.length <= folded.length && c.every((x, i) => x === folded[i]));
-    if (hit) return `it is inside "${rel.slice(0, hit.length).join('/')}", a folder of Tresorit that is closed to Mail Files (in the settings of the connector)`;
+    if (hit) return `it is inside "${rel.slice(0, hit.length).join('/')}", a folder of Tresorit that is closed to Mail Files (${noted ? 'as noted from the settings of the connector before; the setting has come back empty' : 'in the settings of the connector'})`;
     let isTresor = false; try { isTresor = fs.statSync(path.join(tres, rel[0])).isDirectory(); } catch { isTresor = false; }
     if (!isTresor) return `"${rel[0]}" is not a tresor: nothing is made at the top level of Tresorit, beside the tresors`;
     return '';
@@ -58,7 +63,7 @@ export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = 
 
   function reason(target, isFile = false) {
     for (const [dir, why] of off) if (under(target, dir)) return why;
-    if (inTresorit(target)) return tresoritReason(target, isFile);
+    if (inTresorit(target)) { const why = unsure || tresoritReason(target, isFile); if (!why) used(); return why; }
     const root = under(target, realHome) ? realHome : under(target, volumes) ? volumes : null;
     if (!root) return 'it is outside your home folder and external drives';
     const parts = target.normalize('NFC').slice(root.normalize('NFC').length).split(path.sep).filter(Boolean);
@@ -72,6 +77,8 @@ export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = 
         if (!icloudDrive && !cloudDrive) return 'it is in the Library folder, which holds the data of applications';
       }
       if (low[0] === 'applications') return 'it is in an Applications folder';
+      const work = isFile ? '' : CONNECTOR_FOLDERS.find((x) => fold(x) === low[0]);
+      if (work) return `it is inside "${work}", the working folder of a connector, into which Mail Files saves nothing`;
     } else if (parts.length < 1) return 'a drive has to be named';
     return '';
   }
@@ -233,7 +240,7 @@ export function makePlaces({ home, dataDir, mailFolder, tresorit = [], closed = 
     if (why) refuse(why);
     let st; try { st = fs.statSync(target); } catch { refuse(`there is no such file${said.includes('/') ? '' : ' in Downloads'}${inTresorit(target) ? ' in Tresorit. The connector does not search Tresorit: find the file with the Tresorit Files connector and give its path exactly' : ''}`); }
     if (!st.isFile()) refuse('it is a folder, not a file');
-    return { path: target, size: st.size, name: path.basename(target), tresorit: inTresorit(target) ? inside(target).join('/') : '' };
+    return { path: target, size: st.size, mtimeMs: st.mtimeMs, name: path.basename(target), tresorit: inTresorit(target) ? inside(target).join('/') : '' };
   }
   return { folder, prepare, show, file, home: realHome, inTresorit, freeName, fitName, unusable: unusableNameReason, closed: closed.slice(), quarantineFolders };
 }

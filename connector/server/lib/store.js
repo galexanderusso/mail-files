@@ -17,6 +17,12 @@ export function openDatabase(file, options = {}) {
 }
 
 // Text without capitals and accents, for matching names and subjects ("Orcamento" finds "Orçamento").
+// (1.4.0-rc.4, finding j) "RE:", "FW:", "Fwd:" and the like at the beginning of a subject looked for. Mail's index keeps them
+// apart from the subject, so a subject is looked for without them. Given nothing else, the words stay as they are.
+const SUBJECT_BEGINNING = /^\s*(?:(?:re|fwd?|aw|wg|enc|res|rv|tr|sv|vs|antw)(?:\[\d+\])?\s*:\s*)+(?=\S)/i;
+export const bareSubject = (s) => { const t = String(s ?? ''); const q = /^\s*"/.test(t) ? t.indexOf('"') + 1 : 0; const rest = t.slice(q).replace(SUBJECT_BEGINNING, ''); return /^"?\s*$/.test(rest) ? t : t.slice(0, q) + rest; };
+// (1.5.3) What a message was when it was looked at, in one place: its date and its mailbox, as Mail's index has them.
+export const stampOf = (r) => `${r.received}|${r.mailbox}`;
 export const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // (1.1.2, the note of 7 December 2026) An account of the store that Mail does not list, and that the Mac's list of
@@ -83,8 +89,13 @@ const KINDS = [
   ['archive', /^(archive|archives|all mail|arquivo|arquivar|archiv)$/],
   ['outbox', /^(outbox|caixa de sa[ií]da)$/],
 ];
+// (1.4.0-rc.3, point 3) The messages scheduled with Send Later: Mail keeps them in a mailbox of its own at the top level
+// of an account (seen: "SendLater" under "On My Mac"). It is left alone, as the Outbox is; what Mail does when a script
+// moves a message out of it or into it is not known. It can be read.
+export const SCHEDULED_SAYS = 'Send Later (scheduled; left alone)';
 export function mailboxKind(segments) {
   const last = String(segments[segments.length - 1] || '').toLowerCase().normalize('NFC');
+  if (segments.length === 1 && last.replace(/\s+/g, '') === 'sendlater') return 'scheduled';
   for (const [kind, rx] of KINDS) if (rx.test(last)) return kind;
   return 'other';
 }
@@ -411,6 +422,8 @@ export class MailStore {
     // (1.1.2) Removed from Mail: judged only once the self-check with Mail has kept Mail's answer with the addresses.
     const inStore = new Set(accounts.keys());
     for (const [key, acc] of accounts) acc.removed = Boolean(!acc.local && !acc.inList && said && said.accounts && said.addresses && !(key in said.accounts) && !twinOf(acc, said, inStore));
+    // (1.5.0-rc.2, small finding a of trial 1) Not in the Mac's list, and Mail not asked yet: it may have been removed from Mail.
+    for (const acc of accounts.values()) acc.removedUnknown = Boolean(!acc.local && !acc.inList && !(said && said.accounts && said.addresses));
     let shownNote = note;
     if (fromMail) shownNote = `The Mac's list of accounts does not say which accounts have Mail switched on (its layout is not the one this version knows). Which are switched on was taken from Mail itself, at the self-check with Mail of ${String(said.when || '').slice(0, 10) || 'an earlier day'}.`;
     else if (/does not say which accounts have Mail switched on/.test(note)) shownNote = `${note} The self-check with Mail (mail_preflight with with_mail set to true, while Mail is open) takes it from Mail itself.`;
@@ -425,6 +438,10 @@ export class MailStore {
     for (const [key, acc] of accounts) {
       const t = said && said.types && typeof said.types[key] === 'string' ? said.types[key] : '';
       acc.mailType = t;
+      // (1.4.0) The full name set in Mail for the account: '' when Mail has none, null when it is not known: Mail has not
+      // been asked, or (1.5.0, `nameNotGiven`) was asked and did not give it.
+      acc.fullName = said && said.fullNames && typeof said.fullNames[key] === 'string' ? oneLine(said.fullNames[key]).trim() : null;
+      acc.nameNotGiven = Boolean(said && Array.isArray(said.namesNotGiven) && said.namesNotGiven.includes(key));
       acc.mailName = said && said.names && typeof said.names[key] === 'string' ? said.names[key] : ''; // the account's name as Mail itself gives it
       const gmail = acc.mailboxes.some((b) => /^\[(gmail|google mail)\]$/i.test(b.segments[0] || ''));
       if (acc.local) acc.kind = 'local';
@@ -449,7 +466,7 @@ export class MailStore {
   }
 
   // The mailboxes a request covers. Without a named mailbox: every account that is switched on, without Trash,
-  // Junk and Drafts, and without whatever is on the "do not index" list.
+  // Junk, Drafts and Send Later, and without whatever is on the "do not index" list.
   scope({ account = '', mailbox = '', includeTrashJunk = false, includeDrafts = false, direction = '' } = {}) {
     const { boxes, accounts } = this.mailboxes();
     let list = boxes;
@@ -469,7 +486,7 @@ export class MailStore {
       // Trash, Junk and Drafts are looked into by naming them. What such a name means is the kind of mailbox, not
       // the path one account happens to give it: "Drafts" is also Google's "[Gmail]/Drafts".
       const asKind = mailboxKind([f]);
-      if (asKind === 'drafts' || asKind === 'trash' || asKind === 'junk') hit = [...new Set([...hit, ...list.filter((b) => b.kind === asKind)])];
+      if (asKind === 'drafts' || asKind === 'trash' || asKind === 'junk' || asKind === 'scheduled') hit = [...new Set([...hit, ...list.filter((b) => b.kind === asKind)])];
       if (!hit.length) hit = list.filter((b) => fold(b.segments[b.segments.length - 1] || '') === f);
       if (!hit.length) hit = list.filter((b) => b.kind === f);
       // (1.1.0) The one way of finding a mailbox that every tool shares: also by the identifier of an Exchange folder,
@@ -489,11 +506,11 @@ export class MailStore {
       if (b.noIndex && !(named && list.length === 1)) { left.noIndex++; return false; }
       if (named) return true;
       if (!includeTrashJunk && (b.kind === 'trash' || b.kind === 'junk')) return false;
-      if (!includeDrafts && (b.kind === 'drafts' || b.kind === 'outbox')) return false;
+      if (!includeDrafts && (b.kind === 'drafts' || b.kind === 'outbox' || b.kind === 'scheduled')) return false;
       return true;
     });
     if (direction === 'sent') list = list.filter((b) => b.kind === 'sent' || b.kind === 'outbox');
-    if (direction === 'received') list = list.filter((b) => b.kind !== 'sent' && b.kind !== 'outbox' && b.kind !== 'drafts');
+    if (direction === 'received') list = list.filter((b) => b.kind !== 'sent' && b.kind !== 'outbox' && b.kind !== 'drafts' && b.kind !== 'scheduled');
     return { boxes: list, ids: list.map((b) => b.id), left, note };
   }
 
@@ -551,7 +568,7 @@ export class MailStore {
     }
     // Every word must occur; "words in quotes" must occur together, as in a search by words (the round on rc.9:
     // an assistant put the subject in quotation marks and found nothing). A quotation mark alone is no word.
-    for (const t of String(q.subject || '').matchAll(/"([^"]*)"|(\S+)/g)) {
+    for (const t of bareSubject(q.subject).matchAll(/"([^"]*)"|(\S+)/g)) {
       const together = t[1] !== undefined;
       const said = fold(together ? t[1] : t[2].replace(/"/g, ' ')).replace(/\s+/g, ' ').trim();
       if (!said) continue;
@@ -566,7 +583,7 @@ export class MailStore {
     if (q.flagged === true) where.push(`${L.flagged} <> 0`); else if (q.flagged === false) where.push(`${L.flagged} = 0`);
     if (q.hasAttachment != null || q.attachmentName) {
       if (!L.attMsg) throw new UserError("Mail's index on this Mac does not list attachments, so messages cannot be picked by attachment.");
-      if (q.attachmentName) { where.push(`m.ROWID IN (SELECT ${L.attMsg} FROM attachments WHERE instr(fold(name), ?) > 0)`); params.push(fold(q.attachmentName)); }
+      if (q.pick) { /* decided message by message, below */ } else if (q.attachmentName) { where.push(`m.ROWID IN (SELECT ${L.attMsg} FROM attachments WHERE instr(fold(name), ?) > 0)`); params.push(fold(q.attachmentName)); }
       else where.push(`m.ROWID ${q.hasAttachment ? '' : 'NOT '}IN (SELECT ${L.attMsg} FROM attachments)`);
     }
     if (q.conversation != null) { if (!L.hasConversation) return { rows: [], total: 0, scope: sc }; where.push('m.conversation_id = CAST(? AS INTEGER)'); params.push(String(q.conversation)); }
@@ -574,6 +591,17 @@ export class MailStore {
     const w = where.join(' AND ');
     const limit = Math.max(1, Math.min(Number(q.limit) || 50, 5000)); const offset = Math.max(0, Number(q.offset) || 0);
     const order = q.order === 'oldest' ? 'ASC' : 'DESC';
+    if (q.pick) {
+      // (1.5.3, point 1) By attachment: the messages that fit the other conditions are gone through in the order of their dates, each with what Mail's
+      // index says of its attachments; q.pick (core/ownfiles.js) says which are kept.
+      const list = `m.ROWID IN (SELECT ${L.attMsg} FROM attachments`; const named = q.attachmentName ? `${list} WHERE instr(fold(name), ?) > 0)` : '0';
+      const all = []; const first = q.attachmentName ? [fold(q.attachmentName)] : [];
+      for (const r of this.db.prepare(`SELECT m.ROWID AS id, m.date_received AS received, m.mailbox AS mailbox, ${L.messageId} AS messageId, ${list}) AS has, ${named} AS named FROM messages m ${L.globalJoin} WHERE ${w} ORDER BY ${L.order(order)}`).iterate(...first, ...params)) {
+        const id = Number(r.id); if (!q.among || q.among.has(id)) all.push({ id, received: r.received, mailbox: Number(r.mailbox), stamp: stampOf(r), mid: r.messageId ? String(r.messageId) : '', has: Boolean(r.has), named: Boolean(r.named) });
+      }
+      const hits = q.pick(all); const page = hits.slice(offset, offset + limit); const byId = new Map(this.byIds(page).map((m) => [m.id, m]));
+      return { rows: page.map((id) => byId.get(id)).filter(Boolean), total: hits.length, scope: sc };
+    }
     if (q.among) {
       // Together with a set of message numbers from the search index (which can be very large): the messages that
       // fit the other conditions are walked through in date order and only those in the set are kept.
@@ -592,13 +620,14 @@ export class MailStore {
     const box = this.mailboxes().byId.get(Number(r.mailbox));
     return {
       // (Subject and names are the sender's words: shown on one line, whatever they hold.)
-      id: Number(r.id), received: this.toDate(r.received), sent: this.toDate(r.sent), subject: oneLine(r.subject),
+      id: Number(r.id), stamp: stampOf(r), received: this.toDate(r.received), sent: this.toDate(r.sent), subject: oneLine(r.subject),
       subjectAsStored: r.subject == null ? '' : String(r.subject), // letter for letter as the index holds it: for the script that compares it with Mail's own
       fromAddress: oneLine(r.fromAddress), fromName: oneLine(r.fromName), mailbox: box || null, mailboxLabel: box ? box.label : '(unknown mailbox)', mailboxNumber: Number(r.mailbox),
       read: Boolean(r.isRead), flagged: Boolean(r.isFlagged), deleted: Boolean(r.isDeleted), size: r.size == null ? null : Number(r.size),
       conversation: r.conversation == null ? null : String(r.conversation), messageId: r.messageId ? String(r.messageId) : '',
       attachments: r.attachments == null ? null : Number(r.attachments), isSent: Boolean(box && (box.kind === 'sent' || box.kind === 'outbox')),
       isDraft: Boolean(box && box.kind === 'drafts'), // (a draft is neither sent nor received)
+      isScheduled: Boolean(box && box.kind === 'scheduled'), // (nor is one scheduled with Send Later)
     };
   }
 
@@ -622,9 +651,10 @@ export class MailStore {
   }
   // Number, date, mailbox and Message-ID of every message in the mailboxes given, newest first. Without the messages
   // that carry a label on the "do not index" list.
-  listing(boxIds) {
+  // `only`: of these numbers, those that are in it.
+  listing(boxIds, only = null) {
     if (!boxIds.length) return [];
-    return this.db.prepare(`SELECT m.ROWID AS id, m.date_received AS received, m.mailbox AS mailbox, ${this.layout.messageId} AS messageId FROM messages m ${this.layout.globalJoin} WHERE m.mailbox IN (${boxIds.join(',')}) AND ${this.layout.deleted} = 0${this.hiddenByLabel()} ORDER BY m.date_received DESC`).all();
+    return this.db.prepare(`SELECT m.ROWID AS id, m.date_received AS received, m.mailbox AS mailbox, ${this.layout.messageId} AS messageId FROM messages m ${this.layout.globalJoin} WHERE m.mailbox IN (${boxIds.join(',')}) AND ${this.layout.deleted} = 0${this.hiddenByLabel()}${only ? ` AND m.ROWID IN (${only.map(Number).filter(Number.isSafeInteger).join(',')})` : ''} ORDER BY m.date_received DESC`).all();
   }
   // (1.1.0) A Google account keeps a message in "All Mail" and links it to its labels, each a mailbox of its own. A
   // message that carries ANY label on the "do not index" list is left out with that label, wherever the message

@@ -52,6 +52,9 @@ function versions() {
   const b = JSON.parse(fs.readFileSync(path.join(CONNECTOR, 'package.json'), 'utf8')).version;
   const c = JSON.parse(fs.readFileSync(path.join(CONNECTOR, 'manifest.json'), 'utf8')).version;
   say(Boolean(a) && a === b && b === c, `the version is the same in its three places (${a})`, a === b && b === c ? '' : `config.js ${a}, package.json ${b}, manifest.json ${c}`);
+  // (1.5.3) The README names the version too, in one line of its own: rc.4 of 1.5.2 still named 1.5.1.
+  const named = [...fs.readFileSync(path.join(CONNECTOR, 'README.md'), 'utf8').matchAll(/\bThis is version ([0-9][0-9A-Za-z.-]*[0-9A-Za-z])/g)].map((m) => m[1]);
+  say(named.length === 1 && named[0] === a, 'the line "This is version" of the README stands there once and names the same version', `config.js ${a}, README.md ${named.length ? named.join(' and ') : 'has no such line'}`);
   return a;
 }
 function dashes() {
@@ -84,15 +87,67 @@ function privateWords() {
 function network() {
   const rx = /from\s+['"](node:)?(http|https|http2|net|tls|dgram|dns)['"]|require\(\s*['"](node:)?(http|https|http2|net|tls|dgram|dns)['"]\s*\)|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bcurl\b|\bdo shell script\b|\bopen location\b/;
   // (One line is allowed to hold such names: the one in the reading thread that takes them away.)
-  const hits = linesOf([...jsFiles(), ...scripts()], rx).filter((l) => !/^server\/lib\/reader-thread\.js line \d+: const TAKEN_AWAY = \[/.test(l));
-  say(!hits.length, "the connector's own code and its scripts for Mail name nothing that could open a network connection", hits.slice(0, 10).join('\n'));
+  // (1.4.0, the decision of 12 December 2026, 18:29) Every connection goes through one part, lib/net.js.
+  const door = 'server/lib/net.js';
+  const hits = linesOf([...jsFiles().filter((f) => rel(f) !== door), ...scripts()], rx).filter((l) => !/^server\/lib\/reader-thread\.js line \d+: const TAKEN_AWAY = \[/.test(l));
+  say(!hits.length, "no part of the connector but the one door (lib/net.js), and no script for Mail, names anything that could open a network connection", hits.slice(0, 10).join('\n'));
+  // The door names exactly the hosts recorded (five since 1.5.0), with their ports; no other host stands in the code as an address.
+  const net = fs.existsSync(path.join(SERVER_DIR, 'lib', 'net.js')) ? fs.readFileSync(path.join(SERVER_DIR, 'lib', 'net.js'), 'utf8') : '';
+  const block = /export const HOSTS = Object\.freeze\(\{([^}]*)\}\);/.exec(net);
+  const listed = block ? Object.fromEntries([...block[1].matchAll(/'([a-z0-9.-]+)':\s*(\d+)/g)].map((m) => [m[1], Number(m[2])])) : null;
+  const want = JSON.parse(fs.readFileSync(path.join(PROJECT, 'tools', 'expected', 'hosts.json'), 'utf8'));
+  say(Boolean(listed) && JSON.stringify(listed) === JSON.stringify(want), `lib/net.js connects to the ${Object.keys(want).length} hosts recorded in tools/expected/hosts.json and no other (another one needs a decision, a recording and a commit of its own)`, JSON.stringify(listed));
+  // (XML name spaces, "xmlns=...", are names, not addresses: the documents the self-check makes carry them.)
+  // (The made-up store and the self-check's own made-up messages carry made-up addresses as text: not looked at.)
+  const addr = linesOf(jsFiles().filter((f) => !/^server\/preflight(\.js|\/)/.test(rel(f))), /\b(?:https?|wss?|ftp|imaps?|smtps?):\/\/(?!(?:imap\.mail\.me\.com|imap\.gmail\.com|graph\.microsoft\.com|login\.microsoftonline\.com|outlook\.office365\.com|localhost|127\.0\.0\.1)[:/'"`$])[a-z0-9]/i, (l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, '').replace(/xmlns(?::\w+)?=\\?["'][^"'\\]*\\?["']/g, ''));
+  say(!addr.length, 'no address of any other host stands in the code of the connector', addr.slice(0, 8).join('\n'));
+  // (1.5.0) The fifth host, outlook.office365.com: named in the door only, its address always checked there, asked for in one place, for a
+  // larger file of a draft; and its address, which holds an access code, put into no error, reply or log.
+  const fifth = [...linesOf(jsFiles().filter((f) => rel(f) !== door), /uploadAddress\(|upload: true|uploadUrl/, (l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, ''))];
+  const graphJs = fs.readFileSync(path.join(SERVER_DIR, 'lib', 'graph.js'), 'utf8');
+  say(fifth.length === 2 && fifth.every((l) => l.startsWith('server/lib/graph.js')) && /const to = uploadAddress\(s && s\.uploadUrl\);/.test(graphJs) && !/\$\{(?:to|s\.uploadUrl)\b/.test(graphJs) && /if \(upload \|\| u\.hostname === UPLOAD_HOST\) \{[\s\S]{0,200}uploadAddress\(url\);/.test(net) && !/\$\{(?:link|url|u(?:\.(?:pathname|search|href))?)\}`\)/.test(net),
+    'the address for a larger file is checked in the door, used in one place only, and named in no error', fifth.join('\n'));
+  // The one listener: 127.0.0.1, in the door, and nowhere else.
+  const listens = linesOf(jsFiles(), /\.listen\s*\(|createServer\s*\(/, (l) => l.replace(/\/\/.*$/, ''));
+  say(listens.length === 2 && listens.every((l) => l.startsWith('server/lib/net.js')) && /server\.listen\(0, '127\.0\.0\.1',/.test(net), 'the connector listens in one place only (the Microsoft sign-in in lib/net.js), on 127.0.0.1', listens.join('\n'));
+  // Certificates are always checked: nothing turns the check off.
+  const unchecked = linesOf(jsFiles(), /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|checkServerIdentity\s*:\s*\(\)/);
+  say(!unchecked.length && /rejectUnauthorized: true/.test(net), 'the certificate of every server is checked, and nothing in the code turns that off', unchecked.join('\n'));
+}
+// (1.4.0, the check of 16 December 2026, point 4) What a user reads before installing says what the program does: the
+// long description of the manifest, and the README, name every host, the listener and the Keychain, and neither says any
+// more that there is no network or that no password is handled.
+function networkSaid() {
+  const hosts = Object.keys(JSON.parse(fs.readFileSync(path.join(PROJECT, 'tools', 'expected', 'hosts.json'), 'utf8')));
+  const texts = { 'the long description in manifest.json': String(JSON.parse(fs.readFileSync(path.join(CONNECTOR, 'manifest.json'), 'utf8')).long_description || ''), 'README.md': fs.readFileSync(path.join(CONNECTOR, 'README.md'), 'utf8') };
+  const wrong = [];
+  for (const [name, text] of Object.entries(texts)) {
+    const flat = text.replace(/\s+/g, ' ');
+    for (const x of [...hosts, '127.0.0.1', 'Keychain']) if (!flat.includes(x)) wrong.push(`${name} does not name ${x}`);
+    for (const rx of [/(^|[.:] )It makes no network connections?\b/i, /never handles passwords/i]) { const m = rx.exec(flat); if (m) wrong.push(`${name} says "${m[0].replace(/^[.:] /, '')}"`); }
+  }
+  say(!wrong.length, 'the long description and the README name the network (every host, the listener) and the Keychain, and deny neither', wrong.join('\n'));
 }
 function otherPrograms() {
   // Only three parts may start another program: the door to Mail, the permission window, and the part that marks
   // saved files as having come from outside.
-  const allowed = new Set(['server/lib/mailapp.js', 'server/lib/confirm.js', 'server/lib/quarantine.js']);
+  // (1.4.0) Two more: the Keychain (lib/keychain.js) and the Microsoft sign-in (lib/signin.js).
+  const allowed = new Set(['server/lib/mailapp.js', 'server/lib/confirm.js', 'server/lib/quarantine.js', 'server/lib/keychain.js', 'server/lib/signin.js']);
   const hits = linesOf(jsFiles().filter((f) => !allowed.has(rel(f))), /child_process|\bexecFile(Sync)?\b|\bspawn(Sync)?\s*\(|\bexecSync\s*\(|\bfork\s*\(|osascript/);
-  say(!hits.length, 'only the door to Mail (lib/mailapp.js), the permission window (lib/confirm.js) and the part that marks saved files (lib/quarantine.js) start another program', hits.slice(0, 10).join('\n'));
+  say(!hits.length, 'only the door to Mail (lib/mailapp.js), the permission window (lib/confirm.js), the part that marks saved files (lib/quarantine.js), the Keychain (lib/keychain.js) and the Microsoft sign-in (lib/signin.js) start another program', hits.slice(0, 10).join('\n'));
+  const bare = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, '')).join('\n') : '');
+  const progs = (t) => [...t.matchAll(/['"`](\/[A-Za-z0-9_./-]+)['"`]/g)].map((m) => m[1]).filter((p) => p.startsWith('/usr/') || p.startsWith('/bin/') || p.startsWith('/sbin/') || p.startsWith('/System/') || p.startsWith('/Applications/'));
+  const kc = bare(path.join(SERVER_DIR, 'lib', 'keychain.js'));
+  say(progs(kc).join() === '/usr/bin/security' && !/osascript|\bsh\b|shell\s*:/.test(kc) && !/run\(\[[^\]]*add-generic-password/.test(kc) && /run\(\['-i'\], lines\)/.test(kc) && /child\.stdin\.end\(input\)/.test(kc),
+    "the Keychain part starts /usr/bin/security and nothing else, and gives the secret on its standard input, never on a command line", `programs: ${progs(kc).join(', ')}`);
+  // (1.4.0-rc.2, point 6 of the check) A part that writes to another program's standard input also listens for an
+  // error on it: if that program ends before reading, the error would otherwise stop the connector.
+  const writers = jsFiles().map((f) => ({ f, t: bare(f) })).filter((x) => /\.stdin\.(end|write)\(/.test(x.t));
+  const deaf = writers.filter((x) => !/\.stdin\.on\(\s*'error'/.test(x.t)).map((x) => rel(x.f));
+  say(!deaf.length, `every part that writes to another program's standard input also handles an error on it (${writers.length} part(s))`, deaf.join(', '));
+  const si = bare(path.join(SERVER_DIR, 'lib', 'signin.js'));
+  say(progs(si).join() === '/usr/bin/open' && !/osascript|\bsh\b|shell\s*:/.test(si) && /execFile\(cmd, \[\.\.\.first, url\]/.test(si) && /`\$\{base\(reg\)\}\/authorize\?\$\{q\}`/.test(si) && /const base = \(reg\) => `https:\/\/login\.microsoftonline\.com\/\$\{reg\.tenant\}\/oauth2\/v2\.0`;/.test(si) && /GUID\.test\(client\) && GUID\.test\(tenant\)/.test(si),
+    'the Microsoft sign-in starts /usr/bin/open and nothing else, with the sign-in address built from fixed parts and two identifiers checked to be identifiers', `programs: ${progs(si).join(', ')}`);
   // The third of them can start one program only, the system's own tool for marks on files, and can only set the one
   // mark and read it back.
   const q = fs.readFileSync(path.join(SERVER_DIR, 'lib', 'quarantine.js'), 'utf8').split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
@@ -143,7 +198,7 @@ function oneWindowRoutine() {
   // improvement reaches all of them. No other file names the four scripts for it (the self-check's list of the scripts
   // that are meant to be there excepted).
   const shared = 'server/lib/mailwindows.js';
-  const hits = linesOf(jsFiles().filter((f) => rel(f) !== shared), /['"`](visible-windows|open-viewer|ui-windows|ui-delete-windows)['"`]/, (l) => l.replace(/\/\/.*$/, ''))
+  const hits = linesOf(jsFiles().filter((f) => rel(f) !== shared), /['"`](visible-windows|draft-windows|open-viewer|ui-windows|ui-delete-windows)['"`]/, (l) => l.replace(/\/\/.*$/, ''))
     .filter((l) => !/^server\/preflight\.js line \d+: const SCRIPTS_MEANT = \[/.test(l));
   const there = fs.existsSync(path.join(SERVER_DIR, 'lib', 'mailwindows.js'));
   say(there && !hits.length, "Mail's windows are read, and a main window opened, only through the one shared routine (lib/mailwindows.js)", [...(there ? [] : ['lib/mailwindows.js is not there']), ...hits].slice(0, 10).join('\n'));
@@ -152,7 +207,7 @@ function noSending() {
   // (Since rc.11 the scripts whose names begin with "ui-" speak to System Events about Mail's windows, for making a
   // mailbox on an Exchange account through Mail's own window "New Mailbox"; since 1.3.0 also for deleting an empty
   // mailbox through Mail's own menu item "Delete Mailbox…" and Mail's own question after it.)
-  const expected = ['accounts', 'check-message', 'draft-new', 'draft-reply', 'empty-state', 'fetch-message', 'inside-listed', 'mailbox-listed', 'make-inside', 'make-mailbox', 'move', 'open-viewer', 'probe', 'rename-mailbox', 'rules-naming', 'select-mailbox', 'set-status', 'ui-click-delete', 'ui-click-new', 'ui-click-popup', 'ui-click-popup-number', 'ui-close-popup', 'ui-delete-windows', 'ui-find-question', 'ui-find-window', 'ui-location', 'ui-location-items', 'ui-popup-state', 'ui-press', 'ui-press-delete', 'ui-question-texts', 'ui-set-name', 'ui-switch', 'ui-window-texts', 'ui-windows', 'visible-windows'].sort();
+  const expected = ['accounts', 'check-message', 'draft-new', 'draft-reply', 'draft-windows', 'empty-state', 'fetch-message', 'inside-listed', 'mailbox-listed', 'make-inside', 'make-mailbox', 'move', 'open-viewer', 'probe', 'rename-mailbox', 'rules-naming', 'select-mailbox', 'set-status', 'ui-click-delete', 'ui-click-new', 'ui-click-popup', 'ui-click-popup-number', 'ui-close-popup', 'ui-delete-windows', 'ui-find-question', 'ui-find-window', 'ui-location', 'ui-location-items', 'ui-popup-state', 'ui-press', 'ui-press-delete', 'ui-question-texts', 'ui-set-name', 'ui-switch', 'ui-window-texts', 'ui-windows', 'visible-windows'].sort();
   const names = scripts().map((f) => path.basename(f, '.applescript')).sort();
   say(names.join() === expected.join(), `the scripts for Mail are the ${expected.length} that are meant to be there`, names.join(', '));
   const code = (l) => l.replace(/--.*$/, ''); // what a script does, without its comments
@@ -183,6 +238,55 @@ function noSending() {
   say(clicks.slice().sort().join('\n') === allowedClicks.slice().sort().join('\n'), 'the scripts about Mail\'s windows press only the menu item, the list "Location" and the account\'s own item in it (by its number, only under its name), the list\'s own "cancel", and a button by its name, and set only the name field', clicks.join('\n'));
   const js = linesOf(jsFiles(), /\b(function|const|let|async)\s+send[A-Z_]?\w*\s*[=(]|\.send\s*\(|\bsendMail\b|smtp|nodemailer/i);
   say(!js.length, 'the program has no function that sends, and names nothing that could', js.slice(0, 5).join('\n'));
+  // (1.4.0) No sending of any kind: no SMTP, no Graph /send or sendMail, never the permission Mail.Send. Comments and the
+  // words of replies aside, the only place that names Mail.Send is the line of the sign-in that refuses a token with it.
+  const nocomment = (l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, '');
+  const words = (l) => nocomment(l).replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
+  // (An address of Graph's that sends is looked for in the strings too: ".../send", "sendMail".)
+  const smtp = [...linesOf(jsFiles(), /\b(EHLO|HELO|STARTTLS|MAIL FROM|RCPT TO|AUTH PLAIN)\b|\bport\s*[:=]\s*(25|465|587)\b|\bMail\.Send\b|\bsubmission\b/i, words), ...linesOf(jsFiles(), /[\w}'"`]\/send\b|\bsendMail\b/i, nocomment)]
+    .filter((l) => !/^server\/lib\/signin\.js line \d+: if \(\/Mail\\\.Send\/i\.test\(String\(j\.scope/.test(l));
+  say(!smtp.length, 'no SMTP of any kind, no Graph /send or sendMail, and the permission Mail.Send is never asked for (the sign-in only refuses a token that has it)', smtp.slice(0, 8).join('\n'));
+  const scopes = /export const SCOPES = '([^']*)';/.exec(fs.existsSync(path.join(SERVER_DIR, 'lib', 'signin.js')) ? fs.readFileSync(path.join(SERVER_DIR, 'lib', 'signin.js'), 'utf8') : '');
+  say(Boolean(scopes) && scopes[1] === 'offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/User.Read', 'the Microsoft sign-in asks for Mail.ReadWrite, User.Read and offline_access, and nothing else', scopes ? scopes[1] : 'no SCOPES');
+  // IMAP: the ten commands and no other; the draft read back without a mark set (BODY.PEEK). (1.5.0) SELECT and UID MOVE in one place each,
+  // in the one function that moves one draft, by its number, into the Trash.
+  const im = fs.existsSync(path.join(SERVER_DIR, 'lib', 'imap.js')) ? fs.readFileSync(path.join(SERVER_DIR, 'lib', 'imap.js'), 'utf8').split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n') : '';
+  const sent = [...new Set([...im.matchAll(/command\([`'"]([A-Z]+(?: [A-Z]+)?)/g)].map((m) => m[1]))].sort();
+  const writes = [...im.matchAll(/sock\.write\(([^)]*)\)/g)].map((m) => m[1].trim()).sort();
+  const mover = /async draftToTrash\([\s\S]*?\n {6}\},/.exec(im); const apart = (mover ? im.replace(mover[0], '') : im).replace("'SELECT', 'UID MOVE', ", '');
+  const moves = mover && (mover[0].match(/\bSELECT\b/g) || []).length === 1 && (mover[0].match(/\bMOVE\b/g) || []).length === 1 && /command\(`SELECT \$\{q\(drafts\)\}`\)/.test(mover[0]) && /command\(`UID MOVE \$\{Number\(uid\)\} \$\{q\(trash\)\}`\)/.test(mover[0]);
+  const forbid = /\b(STORE|EXPUNGE|COPY|RENAME|CREATE|DELETE|SUBSCRIBE|SETACL|IDLE|AUTHENTICATE|CLOSE)\b/.exec(im) || /\b(MOVE|SELECT)\b/.exec(apart);
+  const asked = linesOf(jsFiles().filter((f) => rel(f) !== 'server/lib/imap.js'), /draftToTrash\(/);
+  say(sent.join() === 'APPEND,CAPABILITY,EXAMINE,LIST,LOGIN,SELECT,UID FETCH,UID MOVE,UID SEARCH' && moves && asked.length <= 1 && writes.join('|') === ["'\\r\\n'", '`${tag} ${text} {${literal.length}}\\r\\n`', '`${tag} ${text}\\r\\n`', '`M${++n} LOGOUT\\r\\n`', 'literal'].sort().join('|') && !forbid && /UID FETCH \$\{Number\(uid\)\} \(BODY\.PEEK\[\]\)/.test(im),
+    'IMAP: LOGIN, LIST, CAPABILITY, APPEND, EXAMINE, UID SEARCH, UID FETCH (BODY.PEEK) and LOGOUT; SELECT and UID MOVE in one function only, for one draft into the Trash; nothing that erases, copies or marks what is on the server', `commands: ${sent.join(', ')}; writes: ${writes.join(' | ')}${forbid ? `; names ${forbid[1]}` : ''}`);
+  // (1.5.1) Graph and a draft that is there already: no change in place and no file taken out of one any more. A message is moved in one
+  // place only, a draft into Deleted Items and nowhere else, after Graph has said it is a draft, and only from core/draftchange.js. The one
+  // PATCH of a message sets its recipients and nothing else (the last step of a larger new draft or version).
+  const gj = fs.readFileSync(path.join(SERVER_DIR, 'lib', 'graph.js'), 'utf8').split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, '')).join('\n');
+  const moveAt = [...gj.matchAll(/\/move[`'"]/g)].length; const dest = [...gj.matchAll(/destinationId\s*:\s*([^,}\s]+)/g)].map((m) => m[1]);
+  const mover2 = /export async function draftToDeletedItems\([\s\S]*?\n\}\n/.exec(gj);
+  const movers = linesOf(jsFiles().filter((f) => rel(f) !== 'server/lib/graph.js'), /\bdraftToDeletedItems\(/, nocomment);
+  const outsideMove = linesOf(jsFiles().filter((f) => rel(f) !== 'server/lib/graph.js'), /\/move[`'"/]|destinationId/, nocomment);
+  say(moveAt === 1 && dest.join() === "'deleteditems'" && Boolean(mover2) && /\/move`/.test(mover2[0]) && /isDraft !== true\) throw/.test(mover2[0]) && movers.length >= 1 && movers.every((l) => l.startsWith('server/core/draftchange.js')) && !outsideMove.length,
+    'Graph: a message is moved in one function only, a draft into Deleted Items and nowhere else, after Graph has said it is a draft, and only from core/draftchange.js', `moves ${moveAt}; to ${dest.join()}; asked from ${movers.join(' | ') || 'nowhere'}${outsideMove.length ? `; outside: ${outsideMove.join(' | ')}` : ''}`);
+  const patches = [...gj.matchAll(/^.*'PATCH',\s*`\/messages\/.*$/gm)].map((m) => m[0].trim());
+  const erases = [...gj.matchAll(/^.*'DELETE',\s*`\/messages\/.*$/gm)].map((m) => m[0].trim());
+  // (1.5.2-rc.3, point 1; allowed on 22 December 2026; since rc.4 in this order) A second change of a message: its subject and nothing else. It is asked in two
+  // places only, both in core/draftchange.js, on the draft the job was given (the one just placed): with the mark before the files (setMark), and with the real
+  // subject as the last request (setReal). The two steps are made in one place only, together, and only when there is no recipient at all.
+  say(patches.length === 2 && /^export async function setRecipients\(address, id, fields, opts\) \{ const json = \{\}; for \(const k of RECIPIENT_FIELDS\) if \(fields\[k\]\) json\[k\] = fields\[k\]; return call\(address, 'PATCH', `\/messages\/\$\{enc\(id\)\}`, \{ \.\.\.opts, json \}\); \}$/.test(patches[0])
+    && /^const RECIPIENT_FIELDS = Object\.freeze\(\['toRecipients', 'ccRecipients', 'bccRecipients'\]\);$/m.test(gj) && !erases.length && !/\bchangeDraft\b|\bremoveFile\b/.test(gj),
+    'Graph: a draft is not changed in place and no file is taken out of one; of the two changes of a message, one sets its recipients and nothing else', [...patches, ...erases].join('\n'));
+  const subjectAsks = linesOf(jsFiles().filter((f) => rel(f) !== 'server/lib/graph.js'), /\bsetSubject\b/, nocomment);
+  const steps = linesOf(jsFiles(), /do: '(?:mark|real)'/, nocomment);
+  const dc = fs.readFileSync(path.join(SERVER_DIR, 'core', 'draftchange.js'), 'utf8');
+  const asksIn = (name) => { const fn = new RegExp(`\\nasync function ${name}\\(job, st, deadline\\) \\{\\n[\\s\\S]*?\\n\\}\\n`).exec(dc); return fn ? [...fn[0].matchAll(/graph\.setSubject\(([^)]*)\)/g)].map((m) => m[1]) : []; };
+  const marks = asksIn('setMark'); const reals = asksIn('setReal');
+  say(/^export async function setSubject\(address, id, subject, opts\) \{ return call\(address, 'PATCH', `\/messages\/\$\{enc\(id\)\}`, \{ \.\.\.opts, json: \{ subject: String\(subject\) \} \}\); \}$/.test(patches[1] || '')
+    && subjectAsks.length === 2 && subjectAsks.every((l) => l.startsWith('server/core/draftchange.js')) && marks.length === 1 && /^job\.address, job\.id, marked, /.test(marks[0]) && reals.length === 1 && /^job\.address, job\.id, st\.subject, /.test(reals[0])
+    && steps.length === 1 && steps[0].startsWith('server/core/draftchange.js')
+    && /\n  const none = people\.to\.length \+ people\.cc\.length \+ people\.bcc\.length === 0; const real = String\(subject \|\| ''\);\n  return \[\.\.\.\(none \? \[\{ do: 'mark', subject: real \}\] : \[\]\), \.\.\.files, \{ do: 'patch', last: true, fields: recipientFields\(people\) \}, \.\.\.\(none \? \[\{ do: 'real', subject: real \}\] : \[\]\)\];\n/.test(dc),
+  'Graph: the other change of a message sets its subject and nothing else; it is asked in two places only, on the draft just placed: the mark before the files, the real subject last of all, and only for a draft placed in parts that has no recipient at all', `${patches[1] || 'no second change'}\nasked: ${subjectAsks.join(' | ') || 'nowhere'}\nthe mark: ${marks.join(' | ') || 'nothing'}\nthe real subject: ${reals.join(' | ') || 'nothing'}\nthe steps made: ${steps.join(' | ') || 'nowhere'}`);
 }
 function scriptNames() {
   // A script may not use, as a name of its own, a word that AppleScript itself or Mail's dictionary takes for
@@ -304,11 +408,17 @@ async function toolList(version) {
   say(!diffs.length, 'tool names, order, descriptions, inputs and the instructions are word for word as recorded', diffs.join('\n'));
   return now;
 }
+// (1.5.2-rc.3, point 4) The runner has 90 minutes, not 40: a full run took 2,338 s on the Mac it is built on and 2,404 s in the check
+// of rc.2 with other work beside it, where the runner was stopped and the last suite did not report.
 function suites(list) {
-  const r = node([path.join(PROJECT, 'tests', 'lib', 'run.mjs'), ...list], { timeout: 40 * 60_000 });
+  const r = node([path.join(PROJECT, 'tests', 'lib', 'run.mjs'), ...list], { timeout: 90 * 60_000 });
   return (r.stdout || '').split('\n').filter((l) => l.startsWith('SUITE'));
 }
-function judge(expected, lines, counts) {
+// (1.4.0-rc.5) Every suite that was asked for must have reported: one whose line did not come back (the runner stopped, the
+// disk was full) counts as failed, not as if it had not been asked for.
+function judge(list, expected, lines, counts) {
+  const heard = new Set(lines.map((l) => (l.match(/^SUITE (\S+): /) || [])[1]));
+  for (const name of list) if (!heard.has(name)) say(false, `${name}: did not report`, 'no result came back for this suite: the runner stopped before it, or its line was lost');
   for (const l of lines) {
     const m = l.match(/^SUITE (\S+): (?:(\d+) passed, (\d+) failed|NO RESULT LINE); (.*?); (\d+) s/);
     if (!m) { say(false, l); continue; }
@@ -340,6 +450,7 @@ const version = versions();
 dashes();
 privateWords();
 network();
+networkSaid();
 otherPrograms();
 readingThread();
 oneWindowRoutine();
@@ -351,7 +462,8 @@ storeNeverWritten();
 if (mode === 'record') { if (!OWN) { console.error("record works on the project's own connector only"); process.exit(2); } fs.mkdirSync(EXPECT, { recursive: true }); fs.writeFileSync(path.join(EXPECT, 'node_modules.sha256'), `${modulesPrint()}\n`); } else modules();
 await toolList(version);
 const counts = {};
-judge(expected, suites(mode === 'quick' ? expected.quick : expected.full), counts);
+const asked = mode === 'quick' ? expected.quick : expected.full;
+judge(asked, expected, suites(asked), counts);
 if (mode === 'record') { fs.writeFileSync(path.join(EXPECT, 'suites.json'), `${JSON.stringify({ quick: expected.quick, full: expected.full, suites: counts }, null, 1)}\n`); console.log('Reference files written in tools/expected. Commit them together with the change they belong to.'); }
 
 const failed = results.filter((r) => r.ok === false);

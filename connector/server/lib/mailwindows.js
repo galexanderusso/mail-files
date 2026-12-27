@@ -91,3 +91,24 @@ export async function settledAndEnabled(mail, { look, openedAt, until, w = null 
   }
   return { w, error, settled: (Date.now() - openedAt) / 1000 };
 }
+
+// (1.5.0) Whether a draft with this subject is open in a window of Mail. A window in which a draft is written has its
+// subject as the title ("New Message" while it has none, in the language of the Mac: that cannot be told by its title).
+// Read by Mail's own scripting, also for windows that are minimised or on another desktop; nothing is clicked.
+// (1.5.0-rc.2, point 2 of the check of rc.1, as decided on 18 December 2026) For a draft without a subject: 'unknown' while Mail shows any
+// window but its main windows, minimised ones and those on another desktop included, for any of them may be that draft.
+// (1.5.3, point 3) `also`: other titles the same draft may be open under (otherTitles in core/draftchange.js): `exact` must fit exactly.
+// (1.5.3-rc.2, point 4) `marked`: the subject the draft had while its files went up, when the server holds the real one: a window with exactly that
+// title gives 'marked', for what Mail holds there may be the draft without its files.
+export async function draftOpen(mail, subject, also = {}) {
+  const flat = (s) => String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = flat(subject);
+  const others = new Set((also.exact || []).map(flat).filter(Boolean)); const begins = flat(also.begins);
+  const cannotTell = async () => { const v = await reported(mail); return v.small > 0 || v.shown > v.viewers ? 'unknown' : false; };
+  const marked = flat(also.marked); const titles = async () => (await mail.request('draft-windows', [], { seconds: 15 })).filter((l) => l.startsWith('window\t')).map((l) => flat(l.slice(7)));
+  if (!want) { const v = await cannotTell(); return v && marked && (await titles()).includes(marked) ? 'marked' : v; }
+  const shown = await titles(); if (marked && shown.includes(marked)) return 'marked';
+  // (A longer title that holds the subject counts too: Mail may add a word of its own to it.)
+  const open = shown.some((t) => t === want || (want.length >= 8 && t.includes(want)) || others.has(t) || (begins && t.startsWith(begins)));
+  return open || (also.noSubject ? cannotTell() : false);
+}

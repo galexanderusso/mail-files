@@ -1,0 +1,7 @@
+{
+ "imap.mail.me.com": 993,
+ "imap.gmail.com": 993,
+ "graph.microsoft.com": 443,
+ "login.microsoftonline.com": 443,
+ "outlook.office365.com": 443
+}

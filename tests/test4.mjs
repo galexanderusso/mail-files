@@ -111,7 +111,8 @@ console.log('B. Drafts');
 
   const f = await call('mail_create_draft', { kind: 'forward', message: 15021, to: 'p.raman@harbour-legal.example', body: 'Priya, for your file.' });
   const fid = Number((/as message #(\d+)/.exec(f) || [])[1]);
-  ok(/^Forward draft created/.test(f) && /Subject: Fwd: RE: Draft settlement terms/.test(f) && /Attached: Relatório ação\.pdf \(9\.1 KB, from the original\)/.test(f) && !/logo\.png/.test(f), 'a forward: subject with Fwd, the original attachment attached, the logo inside the message left out', f);
+  // (1.5.0) The replies made just before lie in Drafts beside it, so the first lines name them; the forward itself is not among them.
+  ok(/^\d+ OTHER DRAFTS ARE IN DRAFTS FOR THE SAME CONVERSATION OR THE SAME SUBJECT, /.test(f) && /\(a reply\) R[Ee]: Draft settlement terms/.test(f) && /\n\nForward draft created/.test(f) && f.split('\n\nForward draft created')[0].includes(`#${rid} `) && !f.split('\n\nForward draft created')[0].includes(`#${fid} `) && /Subject: Fwd: RE: Draft settlement terms/.test(f) && /Attached: Relatório ação\.pdf \(9\.1 KB, from the original\)/.test(f) && !/logo\.png/.test(f), 'a forward: subject with Fwd, the original attachment attached, the logo inside the message left out; the replies to the same letter in Drafts named first, each called a reply (point 3 of the check of rc.1)', f);
   const fm = await call('mail_read_message', { id: fid });
   ok(/Priya, for your file\.\n\nBegin forwarded message:\n\nFrom: Jonas Åberg <jonas\.aberg@lindqvist-law\.example>\nSubject: RE: Draft settlement terms\nDate: Wednesday, 4 March 2026, 16:22 UTC\nTo: G Tester <g\.tester@alderworks\.example>\nCc: Marta Lindqvist <marta@lindqvist-law\.example>\n\nTwo documents attached, stored apart by Mail\. HERON-DELTA\.\n----- end of text \[[a-z0-9]{5}\] -----$/.test(fm), 'the forward carries the header block and the text of the original', fm);
   await call('mail_save_attachments', { ids: [fid], to: 'Documents', new_folder: 'from forward' });
@@ -432,6 +433,9 @@ console.log('F2. On an Exchange account, nothing is moved into a mailbox the ser
   const stF = String(await call('mail_connector_status'));
   ok(/^ {4}Personal: 2 mailboxes for which Mail's index holds no identifier of the Exchange server \(nothing is moved into them\): Made by a script; Row without identifier\. Each is either a mailbox made on this Mac only, which Mail shows and which can make Mail crash when Account Info is opened \(finding 21\): remove it by hand in Mail and do not open Account Info meanwhile; or an entry left in Mail's index after the folder was deleted on the server, which Mail no longer shows: then there is nothing to do\. The self-check with Mail \(mail_preflight with with_mail set to true\) tells them apart\.$/m.test(stF) && !/Alder Works: \d+ mailbox(es)? for which/.test(stF),
     'the status names the mailboxes of an Exchange account for which Mail holds no identifier of the server; before Mail has been asked, it says what each may be (finding 23)', (stF.match(/^.*holds no identifier of the Exchange server.*$/m) || [''])[0]);
+  const listF = String(await call('mail_list_accounts', {}));
+  ok(/^ {4}Made by a script +0 messages +\[no identifier of the Exchange server: nothing is moved into it\]$/m.test(listF) && /^ {4}Row without identifier +0 messages +\[no identifier of the Exchange server/m.test(listF) && /^ {4}Made by hand +\d+ messages?$/m.test(listF),
+    'the list of accounts marks those mailboxes as well (1.4.0, Part 2 item 8)', (listF.match(/^.*(Made by|Row without).*$/gm) || []).join(' | '));
   const tr = await call('mail_delete_messages', { ids: [inB[1]] });
   ok(/^PREVIEW\./.test(tr) && /Personal\/Deleted Items/.test(tr), 'the Trash of an Exchange account, which the server has: offered as before', tr);
   { // An identifier that is made of blanks only is no identifier (found on rc.9): blanks are taken off first.
@@ -458,6 +462,11 @@ console.log('F2. On an Exchange account, nothing is moved into a mailbox the ser
     ok(/^ {4}Personal: 2 mailboxes that Mail shows on this Mac and the Exchange server does not have \(nothing is moved into them\): Made by a script; Row of blanks\. Such a mailbox can make Mail crash when Account Info is opened in Mail \(finding 21\): remove them by hand in Mail at once, and do not open Account Info meanwhile\.$/m.test(st4)
       && /^ {4}Personal: 1 entry left in Mail's index after the folder was deleted on the Exchange server \(Mail did not show it when the self-check with Mail of \d{4}-\d\d-\d\d asked\): Row without identifier\. There is nothing to remove in Mail, and nothing is moved into it\. Until this is known to be harmless, do not open Account Info in Mail while it is in Mail's index\.$/m.test(st4)
       && !/holds no identifier of the Exchange server \(nothing/.test(st4), 'after it, the status tells the two apart: shown by Mail, remove by hand; not shown, nothing to do', (st4.match(/^ {4}Personal: .*$/gm) || []).join(' | '));
+    // (1.5.0, point 2 of the list) The name of such an entry is refused as what it is: a left-over, not a mailbox that exists.
+    si.forget(); const left4 = await call('mail_create_mailbox', { account: 'Personal', name: 'Row without identifier' });
+    const false4 = await call('mail_create_mailbox', { account: 'Personal', name: 'Made by a script' });
+    ok(left4.isError && /has no mailbox "Row without identifier" any more, but its name is still taken in Mail's index\. "Personal\/Row without identifier" in Mail's index is only a left-over: Mail did not show it when the self-check with Mail asked\. There is nothing to remove in Mail\..*Signed in to Microsoft \(mail_set_credential\), Mail Files makes it on the server all the same/.test(left4) && /^Error: The account "Personal" already has a mailbox named "Made by a script"\./.test(false4) && !si.calls().length,
+      'a new mailbox whose name only a left-over entry holds: refused as that, with what can be done; a mailbox that Mail shows is still "already there"', `${left4} / ${false4}`);
     const no4 = await call('mail_move_messages', { ids: [inB[1]], to_mailbox: 'Row without identifier' });
     const sid4 = await call('mail_mailbox_server_id', { account: 'Personal', mailbox: 'Row without identifier' });
     ok(no4.isError && /it is an entry left in Mail's index after the folder was deleted on the Exchange server/.test(no4) && /Nothing was asked of Mail/.test(no4) && !/confirm_token/.test(no4) && /it is an entry left in Mail's index after the folder was deleted on the server/.test(sid4) && /There is nothing to remove in Mail/.test(sid4),
@@ -544,6 +553,19 @@ console.log('F2b. A new mailbox on the Exchange account, through Mail\'s own "Ne
   si.windowsOfMail({ switch: 'on', viewers: 0, settleMs: 60000 }); si.forget();
   const never = await go('mail_create_mailbox', { account: 'Personal', name: 'Trial never' });
   ok(never.isError && /did not become enabled within 12 seconds of opening the main window\. Nothing was clicked\./.test(never) && !uiAsked().includes('ui-click-new') && rowOf('Trial never') === null, '... and one that does not become enabled: stopped, nothing clicked', never);
+  // (1.4.0, Part 2 item 19) The request's time ends that wait before its 12 seconds: the reply says that the time ran low.
+  await s.stop(); s = await start(made, { MAILFILES_REQUEST_SECONDS: '25' });
+  si.windowsOfMail({ switch: 'on', viewers: 0, settleMs: 60000 }); si.forget(); si.answer('yes');
+  const cutShort = await go('mail_create_mailbox', { account: 'Personal', name: 'Trial cut short' });
+  ok(cutShort.isError && /was not yet enabled when the time the Claude app gives one request ran low, \d+ seconds after opening the main window \(it may be waited for up to 12\)\. Nothing was clicked\. Mail's main window is open now: ask again\./.test(cutShort) && !/did not become enabled within 12 seconds/.test(cutShort) && !uiAsked().includes('ui-click-new') && rowOf('Trial cut short') === null,
+    '... and when the request\'s time ends that wait sooner, the reply says that the time ran low (Part 2, item 19)', cutShort);
+  // (1.4.0, Part 2 item 18) "Do not create" after Mail Files had opened Mail's main window: the reply says it stays open.
+  await s.stop(); s = await start(made);
+  si.windowsOfMail({ switch: 'on', viewers: 0 }); si.forget(); si.answer('no');
+  const keptOpen = await go('mail_create_mailbox', { account: 'Personal', name: 'Trial kept open' });
+  ok(keptOpen.isError && /chose "Do not create" in the window on the Mac\. Nothing was changed\. Mail Files had opened Mail's main window before asking \(Mail had none open\); that window stays open\./.test(keptOpen) && uiAsked().includes('open-viewer') && rowOf('Trial kept open') === null,
+    '"Do not create" after Mail Files had opened Mail\'s main window: nothing made, and the reply says that window stays open (Part 2, item 18)', keptOpen);
+  si.answer('yes');
   si.windowsOfMail({ switch: 'on', viewers: 0, fault: 'viewer-fails' }); si.forget();
   const noViewer = await go('mail_create_mailbox', { account: 'Personal', name: 'Trial with a viewer 2' });
   ok(noViewer.isError && /asked Mail to open a main window, and none came\. Nothing was clicked/.test(noViewer) && !uiAsked().includes('ui-click-new') && si.windows().length === 0, '... and when none comes: stopped before the window on the Mac, nothing clicked', noViewer);
@@ -741,7 +763,7 @@ console.log('F2c. Inside a mailbox and several at once on the Exchange account: 
   ok(rounds >= 1 && refusedAgain.every((x) => !x), '... and the same request again is refused (its token is spent, or the folders it made exist now), without a window', refusedAgain.filter(Boolean).join(' / '));
   ok(four.every((n) => rowAt(`Clients/${n}`) !== null), 'in the end all four are made, in their parent', four.map((n) => `${n}: ${rowAt(`Clients/${n}`)}`).join(', '));
   const tokenOnImap = await call('mail_create_mailbox', { account: 'Alder Works', name: 'Trial X', continue_token: 'abcdef123456' });
-  ok(tokenOnImap.isError && /A continue_token is given only on an Exchange account/.test(tokenOnImap), 'a continue_token on another kind of account: refused', tokenOnImap);
+  ok(tokenOnImap.isError && /This confirmation token is not valid \(any more\)/.test(tokenOnImap) && !/created/i.test(tokenOnImap), 'a continue_token Mail Files did not give: refused, nothing made (since 1.4.0 a series goes on with a token on every kind of account, Part 2 item 5)', tokenOnImap);
   // A failure in the middle of a series on Exchange: the rest is not tried, what was made stays made.
   await s.stop(); s = await start(made);
   si.windowsOfMail({ switch: 'on', fault: 'no-server-id' }); si.forget(); si.answer('yes');
@@ -943,6 +965,20 @@ console.log('F5. The kind of each account (rc.11)');
   const refusedIn = await goK('mail_create_mailbox', { account: 'iCloud made up', parent: 'Projects', names: ['Eta', 'Theta'] });
   ok(refusedIn.isError && /^Error: 0 of 2 mailboxes created/.test(refusedIn) && /Projects\/Eta: NOT made\. /.test(refusedIn) && /Projects\/Theta: not tried \(the series stopped\)/.test(refusedIn) && sk4.calls().filter((c) => c.script === 'make-inside').length === 1, 'Mail refuses the first of a series: the rest is not tried', refusedIn);
   sk4.mail({ insideRefused: false }); sk4.forget();
+  // (1.4.0, Part 2 item 5) A long series on iCloud keeps within the request's time; the rest goes on with a token,
+  // without a new window on the Mac.
+  await sk.stop(); sk = await start(mk, { MAILFILES_REQUEST_SECONDS: '25' });
+  sk4.mail({ makeSlowMs: 6000 }); sk4.forget(); sk4.answer('yes');
+  const longRun = await goK('mail_create_mailbox', { account: 'iCloud made up', names: ['Series 1', 'Series 2', 'Series 3'] });
+  const goOn = (/continue_token "([0-9a-f]+)"/.exec(String(longRun)) || [])[1];
+  const restNames = (/names (\[[^\]]*\]) and continue_token/.exec(String(longRun)) || [])[1];
+  ok(!longRun.isError && /^1 of 3 mailboxes created at the top level of the account iCloud made up, approved in the window on the Mac:/.test(longRun) && /iCloud made up\/Series 2: not made yet \(the time one request is given ran out\)\./.test(longRun) && goOn && restNames === '["Series 2","Series 3"]' && sk4.calls().filter((c) => c.script === 'make-mailbox').length === 1,
+    'a long series on iCloud stops while the request\'s time still holds the next name, and gives a token for the rest (Part 2, item 5)', longRun);
+  const windowsBefore = sk4.windows().length;
+  const goneOn = await sk.call('mail_create_mailbox', { account: 'iCloud made up', names: JSON.parse(restNames || '[]'), continue_token: goOn });
+  ok(!goneOn.isError && /approved in the window on the Mac in an earlier request/.test(goneOn) && /Series 2: created/.test(goneOn) && sk4.windows().length === windowsBefore, '... and with the token it goes on without a new window on the Mac', goneOn);
+  sk4.mail({ makeSlowMs: 0 }); sk4.forget();
+  await sk.stop(); sk = await start(mk);
   // What is refused before any preview, with nothing asked of Mail and no window.
   const refusals = [
     [{ account: 'Gmail made up', parent: '[Gmail]/All Mail', name: 'X' }, /Nothing is made inside "Gmail made up\/\[Gmail\]\/All Mail": it is one of the account's own mailboxes/, 'inside one of Google\'s own mailboxes'],
@@ -1023,7 +1059,7 @@ console.log('F6. Renaming a mailbox, a mailbox\'s identifier on the Exchange ser
   const stOff = String(await call('mail_connector_status'));
   si.windowsOfMail({ switch: 'on' });
   const stOn = String(await call('mail_connector_status'));
-  ok(/^ {2}switch "Claude Helper \(Plugin\)" under Privacy & Security, Device Control and Data Access: off\. It is needed only for making a folder on the Exchange account and for deleting a mailbox, and is best kept off otherwise\.$/m.test(stOff) && !stOff.includes(SW_LINE) && stOn.includes(`Device Control and Data Access: ON. ${SW_LINE}`),
+  ok(/^ {2}switch "Claude Helper \(Plugin\)" under Privacy & Security, Device Control and Data Access: off\. It is needed only for making a folder on the Exchange account and for deleting a mailbox, for neither on an Exchange account signed in to Microsoft in Mail Files, and is best kept off otherwise\.$/m.test(stOff) && !stOff.includes(SW_LINE) && stOn.includes(`Device Control and Data Access: ON. ${SW_LINE}`),
     'the status says whether the switch is on; while it is on, it carries the reminder line', (stOn.match(/^.*switch "Claude Helper.*$/m) || [''])[0]);
   si.forget();
   const inB = (await one({ account: 'Personal', mailbox: 'INBOX' })).split(',').map(Number);
@@ -1120,8 +1156,8 @@ console.log('G. When Mail is closed, busy or fails');
   const tk = tokenOf(await call('mail_delete_messages', { ids: [304] }));
   si.mail({ running: false });
   const r = [await call('mail_create_draft', { kind: 'reply', message: 301, body: 'x' }), await call('mail_set_status', { ids: [301], flagged: true }), await call('mail_delete_messages', { ids: [304], confirm_token: tk })];
-  ok(r.every((t) => t.isError && /^Error: Mail is not open\. Drafts and changes are made by Mail itself, so Mail has to be open\. Reading and searching work without it\./.test(t)) && si.calls().length === 0 && si.windows().length === 0, 'Mail closed: drafts and changes are refused in plain words; Mail is not started and no window opens');
-  ok(/HERON-BRAVO|TUCANO/.test(await call('mail_read_message', { id: 301 })) && (await one({ from: 'joao' })) === '301' && /Mail is NOT open/.test(await call('mail_connector_status')), 'reading and searching go on with Mail closed, and the status says that Mail is not open');
+  ok(r.every((t) => t.isError && /^Error: Mail is not open, and this goes through Mail, so Mail has to be open\. Reading and searching work without it, and so do drafts of an account whose credential is set, and folders on an Exchange account signed in to Microsoft\./.test(t)) && si.calls().length === 0 && si.windows().length === 0, 'Mail closed: drafts and changes are refused in plain words; Mail is not started and no window opens');
+  ok(/HERON-BRAVO|TUCANO/.test(await call('mail_read_message', { id: 301 })) && (await one({ from: 'joao' })) === '301' && /Mail is NOT open \(marks, moves and the Trash need it, and drafts and mailboxes that go by Mail; reading, drafts on the server and folders through Microsoft Graph do not\)/.test(await call('mail_connector_status')), 'reading and searching go on with Mail closed, and the status says that Mail is not open, and what needs it');
   si.mail({ running: true, mode: 'busy' }); si.forget();
   const t0 = Date.now(); const busy = await call('mail_set_status', { ids: [301], flagged: true }); const took = Date.now() - t0;
   ok(busy.isError && /Mail did not answer within 8 seconds\. It is busy \(for example downloading, or rebuilding its mailboxes\) or not responding\. Nothing was asked of it that could change anything\./.test(busy) && took < 14000, `Mail not answering: the connector gives up after its short time limit (${(took / 1000).toFixed(1)} s) and says so`, busy);
@@ -1314,6 +1350,11 @@ console.log('H3. An account removed from Mail whose mail stays in Mail\'s store 
   // of the server in Mail's index, as a mailbox of a removed account may well have.
   { const db = new DatabaseSync(mr.indexFile); db.prepare('DELETE FROM ews_folders WHERE mailbox_id = (SELECT ROWID FROM mailboxes WHERE url = ?)').run(`ews://${RB}/Junk%20Email`); db.close(); }
   const sr = await start(mr); const ri = mr.standIns;
+  // (1.5.0-rc.2, small finding a of trial 1) Before Mail has been asked, the status names no mailbox of an Exchange account that
+  // is not in the Mac's list of accounts, and does not tell to remove anything: it may be an account removed from Mail.
+  const st0 = String(await sr.call('mail_connector_status'));
+  ok(/^ {4}[^\n]*: 1 mailbox for which Mail's index holds no identifier of the Exchange server \(nothing is moved into it\)\. It is not named: this account is not in the Mac's list of accounts, and Mail has not been asked yet whether it still has it\./m.test(st0) && !/Junk Email/.test(st0) && !/remove it by hand/.test(st0),
+    'small finding a of trial 1: before the self-check with Mail, the mailboxes of an Exchange account not in the Mac\'s list are counted, not named, and nothing is to be removed', (st0.match(/^ {4}.*identifier.*$/m) || [''])[0]);
   const fetchCount = async () => String(await sr.call('mail_fetch_missing', {}));
   const inB = async () => numbers(await sr.call('mail_search', { account: RB, limit: 100 }));
   const before = await inB(); const countBefore = await fetchCount();
@@ -1331,6 +1372,8 @@ console.log('H3. An account removed from Mail whose mail stays in Mail\'s store 
   ok(!ri.calls().some((c) => c.args && c.args[0] === RB), 'the self-check with Mail asks Mail nothing about the removed account', JSON.stringify(ri.calls().filter((c) => c.args && c.args[0] === RB)).slice(0, 300));
   const st = String(await sr.call('mail_connector_status'));
   ok(removedLine.test(st) && /^ {2}Alder Works: covered/m.test(st), 'the status has the same one line for it', (st.match(/^ {2}g\.tester@personal.*$/m) || [''])[0]);
+  const la = String(await sr.call('mail_list_accounts', {}));
+  ok(/^g\.tester@personal\.example +\(REMOVED from Mail on this Mac: its mail is in Mail's store only; read only, never changed\)$/m.test(la) || /^g\.tester@personal\.example\b.*REMOVED from Mail on this Mac/m.test(la), 'the list of accounts marks the removed account (1.4.0, Part 2 item 8)', (la.match(/^g\.tester.*$/m) || [''])[0]);
   ok(!/^ {4}g\.tester@personal\.example:/m.test(st) && !/finding 21/.test(st), 'the status gives a removed account of the Exchange kind no line about mailboxes the server does not have, and no advice of finding 21', (st.match(/^ {4}g\.tester@personal.*$/m) || [''])[0].slice(0, 300));
   const after = await inB();
   ok(before.length > 0 && after.join() === before.join(), 'its mail stays readable and searchable', `${before.length} then ${after.length}`);
@@ -1397,6 +1440,8 @@ console.log('H5. Mailboxes of iCloud, Google and other IMAP accounts that Mail n
   const askedA = lx.calls().filter((c) => c.script === 'mailbox-listed' && c.args[0] === LA).map((c) => c.args.slice(1));
   ok(/^RESULT: PASSED\./m.test(pf) && askedA.length === 1 && askedA[0].length === 20 && askedA[0].includes('Clients') && ['INBOX', 'Sent Messages', 'Archive', 'Clients/Açaí Projekt'].every((n) => askedA[0].includes(n)),
     'for an IMAP account Mail is asked once, for at most 20 mailboxes, the ones the samples may come from among them', JSON.stringify(askedA).slice(0, 300));
+  const leftL = await sl.call('mail_create_mailbox', { account: 'Alder Works', name: 'Clients' });
+  ok(leftL.isError && /has no mailbox "Clients" any more, but its name is still taken in Mail's index\. "Alder Works\/Clients" in Mail's index is only a left-over: Mail did not show it[^.]*\..*Choose another name\. Nothing was asked of Mail\./.test(leftL) && !/Microsoft/.test(leftL), 'the same on an IMAP account: called a left-over, and another name asked for (1.5.0)', leftL);
   ok(/Mailboxes of iCloud, Google and other IMAP accounts: 20 asked, 1 not shown by Mail \(left in its index: nothing to do\)/.test(pf), '... and the report gives the counts', (pf.match(/^.*Mailboxes of iCloud.*$/m) || [''])[0]);
   const st = String(await sl.call('mail_connector_status'));
   ok(/^ {4}Alder Works: 1 mailbox left in Mail's index \(Mail did not show it when the self-check with Mail of \d{4}-\d\d-\d\d asked\): Clients\. Nothing to do, and nothing is moved into it\.$/m.test(st), 'the status names it as left in Mail\'s index, with nothing to do', (st.match(/^ {4}Alder Works:.*$/m) || [''])[0]);
@@ -1463,13 +1508,77 @@ console.log('H6. A tree of mailboxes left in Mail\'s index, and what Mail cannot
   await st6.stop();
 }
 
+console.log('H4. Messages scheduled with Send Later are left alone (1.4.0-rc.3, point 3)');
+{
+  const mk = freshStore('t4later'); const L = 'D1B2C3D4-4444-4DDD-8DDD-000000000004'; let byId = '';
+  { const { DatabaseSync } = await import('node:sqlite'); const db = new DatabaseSync(mk.indexFile); const ins = db.prepare('INSERT INTO mailboxes (url, total_count, unread_count) VALUES (?, 0, 0)');
+    for (const u of [`local://${L}/SendLater`, `ews://${B}/Send%20Later`, `imap://${A}/Clients/SendLater`, `ews://${B}/Plain%20one`, `imap://${A}/Quiet`]) { const id = Number(ins.run(u).lastInsertRowid); if (u.startsWith('ews')) db.prepare('INSERT INTO ews_folders (folder_id, mailbox_id, sync_state) VALUES (?, ?, ?)').run(`AAMkAG${'MadeUpLater'.repeat(10)}${String(id).padStart(4, '0')}`, id, 'made-up-sync-state'); if (u.endsWith('Send%20Later')) byId = `AAMkAG${'MadeUpLater'.repeat(10)}${String(id).padStart(4, '0')}`; }
+    db.close(); }
+  await addPlain(mk, { account: L, mailbox: 'SendLater', id: 9501, subject: 'Goes out on Monday', text: 'A made-up scheduled message.', from: ['G Tester', mk.facts.me.A] });
+  const gone = await addPlain(mk, { account: L, mailbox: 'SendLater', id: 9502, subject: 'Not on this Mac', text: 'x', from: ['G Tester', mk.facts.me.A] }); void gone;
+  await addPlain(mk, { account: B, mailbox: 'Send Later', id: 9503, subject: 'Goes out on Tuesday', text: 'A made-up scheduled message.', from: ['G Tester', mk.facts.me.B] });
+  await addPlain(mk, { account: B, id: 9504, subject: 'An ordinary one', text: 'A made-up message.' });
+  const find = (d, n) => fs.readdirSync(d, { recursive: true }).map(String).find((x) => x.endsWith(n));
+  { const d = path.join(mk.vdir, L); fs.rmSync(path.join(d, find(d, '9502.emlx'))); }
+  const sl = await start(mk); const tl = mk.standIns; const ask = (...x) => sl.call(...x);
+  await ask('mail_preflight', { with_mail: true }); tl.forget(); tl.answer('yes');
+  const WORDS = /Mail Files leaves messages scheduled with Send Later alone\. To cancel or change one, open Send Later in Mail and do it there by hand\./;
+  const left = (t) => t.isError && WORDS.test(t) && !/PREVIEW|confirm_token/.test(t);
+  for (const [tool, args, what] of [
+    ['mail_move_messages', { ids: [9501], to_mailbox: 'INBOX' }, 'a move out of "SendLater" on this Mac'],
+    ['mail_move_messages', { ids: [9503], to_mailbox: 'Plain one' }, 'a move out of "Send Later" at the top level of an account'],
+    ['mail_move_messages', { ids: [9504, 9503], to_mailbox: 'Plain one' }, 'a move of several, one of them scheduled: none is moved'],
+    ['mail_move_messages', { ids: [9503], archive: true }, 'archiving a scheduled message'],
+    ['mail_move_messages', { ids: [9504], to_mailbox: 'send later' }, 'a move into it, named in small letters'],
+    ['mail_move_messages', { ids: [9504], to_mailbox: 'Personal/SendLater' }, 'a move into it, named with its account and without the blank'],
+    ['mail_move_messages', { ids: [101], to_mailbox: 'On My Mac/SendLater' }, 'a move into the one on this Mac from another account'],
+    ['mail_move_messages', { ids: [9504], to_mailbox: byId }, 'a move into it, named by its identifier on the Exchange server'],
+    ['mail_delete_messages', { ids: [9501] }, 'moving a scheduled message on this Mac to the Trash'],
+    ['mail_delete_messages', { ids: [9504, 9503] }, 'moving several to the Trash, one of them scheduled: none is moved'],
+    ['mail_create_mailbox', { account: 'Personal', parent: 'Send Later', name: 'Inside' }, 'making a mailbox inside it'],
+    ['mail_create_mailbox', { account: 'On My Mac', parent: 'SendLater', name: 'Inside' }, 'making one inside it on this Mac'],
+    ['mail_create_mailbox', { account: 'Personal', parent: byId, name: 'Inside' }, 'making one inside it, named by its identifier'],
+    ['mail_rename_mailbox', { account: 'Personal', mailbox: byId, new_name: 'Other' }, 'renaming it, named by its identifier'],
+    ['mail_delete_mailbox', { account: 'Personal', name: byId }, 'deleting it, named by its identifier'],
+    ['mail_rename_mailbox', { account: 'Personal', mailbox: 'Send Later', new_name: 'Other' }, 'renaming it'],
+    ['mail_rename_mailbox', { account: 'On My Mac', mailbox: 'SendLater', new_name: 'Other' }, 'renaming it on this Mac'],
+    ['mail_delete_mailbox', { account: 'Personal', name: 'Send Later' }, 'deleting it'],
+    ['mail_delete_mailbox', { account: 'On My Mac', name: 'SendLater' }, 'deleting it on this Mac'],
+    ['mail_set_status', { ids: [9503], read: true }, 'marking a scheduled message as read'],
+    ['mail_set_status', { ids: [9504, 9501], flagged: true }, 'flagging several, one of them scheduled: none is flagged'],
+  ]) { const t = await ask(tool, args); ok(left(t) && tl.calls().length === 0 && tl.windows().length === 0, `Send Later: ${what} is refused in plain words, before any preview or window, and Mail is asked nothing`, String(t).slice(0, 300)); tl.forget(); }
+  // (1.4.0-rc.4, the answers to the questions on Send Later) The name, the original of a draft by Mail, the download.
+  const NAME = /"(send later|Send Later|SendLater)" is the name of the mailbox in which Mail itself keeps messages scheduled with Send Later, and Mail Files would leave a mailbox of that name alone from then on\. Choose another name, or make it inside another mailbox\. Nothing was asked of Mail\./;
+  for (const [tool, args, what] of [
+    ['mail_create_mailbox', { account: 'Personal', name: 'Send Later' }, 'a new mailbox "Send Later" on the Exchange account'],
+    ['mail_create_mailbox', { account: 'Alder Works', names: ['Plain two', 'SendLater'] }, 'one of several new ones named "SendLater"'],
+    ['mail_rename_mailbox', { account: 'Personal', mailbox: 'Plain one', new_name: 'send later' }, 'a rename to it, in small letters'],
+    ['mail_rename_mailbox', { account: 'Alder Works', mailbox: 'Quiet', new_name: 'Send Later' }, 'a rename to it on iCloud'],
+  ]) { const t = await ask(tool, args); ok(t.isError && NAME.test(t) && !/confirm_token/.test(t) && tl.calls().length === 0, `Send Later: ${what}, at the top level of an account, is refused: the name is Mail's own`, String(t).slice(0, 300)); tl.forget(); }
+  const inIn = await ask('mail_create_mailbox', { account: 'Personal', parent: 'Plain one', name: 'Send Later' });
+  ok(/^PREVIEW\./.test(inIn), 'inside another mailbox the name may be given', String(inIn).slice(0, 200)); tl.forget();
+  for (const args of [{ kind: 'reply', message: 9503, body: 'An answer.' }, { kind: 'forward', message: 9501, account: 'Personal', to: 'p.raman@harbour-legal.example', body: 'See below.' }]) {
+    const t = await ask('mail_create_draft', args);
+    ok(t.isError && new RegExp(`^Error: #${args.message} is scheduled with Send Later, and Mail Files leaves such a message alone: it asks Mail nothing about it\\..*Mail itself would be asked to make the ${args.kind} from that message\\. To go on: read its text with mail_read_message and quote it by hand in a new draft`).test(t) && tl.calls().length === 0, `Send Later: a scheduled message as the original of a ${args.kind} by Mail: refused, with why and how to go on, and Mail is asked nothing`, String(t).slice(0, 400)); tl.forget();
+  }
+  const away = await ask('mail_read_message', { id: 9502 });
+  ok(/Mail Files did not ask Mail to download it: it is scheduled with Send Later, and Mail Files leaves such a message alone \(open it in Mail by hand\)\./.test(away) && tl.calls().length === 0, 'reading a scheduled message that is not on this Mac: Mail is not asked to bring it down, and the reply says why', String(away).slice(0, 400)); tl.forget();
+  const inner = await ask('mail_move_messages', { ids: [101], to_mailbox: 'Clients/SendLater' });
+  ok(/^PREVIEW\./.test(inner) && /To: {3}Alder Works\/Clients\/SendLater/.test(inner), 'a mailbox of the user\'s own called "SendLater" inside another mailbox is an ordinary mailbox: the preview is given', String(inner).slice(0, 200));
+  const rd = await ask('mail_read_message', { id: 9501 });
+  ok(/Mailbox: scheduled \| On My Mac\/SendLater/.test(rd) && /A made-up scheduled message\./.test(rd), 'reading a scheduled message is allowed, and it is marked "scheduled", not "received"', String(rd).slice(0, 300));
+  const cnt = String(await ask('mail_fetch_missing', {}));
+  ok(!/On My Mac/.test(cnt) && tl.calls().length === 0, 'a scheduled message that is not on this Mac is not among those Mail would be asked to bring down, like a draft', cnt.slice(0, 300));
+  await sl.stop();
+}
+
 console.log('I. The log, and what was never done');
 {
   const log = String(await call('mail_access_log', { lines: 1000 }));
   for (const [rx, name] of [[/\| DRAFT +\| Reunião de março: ordem do dia \| new draft on Alder Works, to marta@lindqvist-law\.example, jonas\.aberg@lindqvist-law\.example, 2 attachment\(s\); left in Drafts, not sent/, 'a new draft, with account, recipients and "not sent"'], [/\| DRAFT +\| #1204 Re: Draft settlement terms \| reply draft on Alder Works; left in Drafts, not sent/, 'a reply draft, with the message it answers'], [/\| DRAFT +\| #15021 Fwd: RE: Draft settlement terms \| forward draft on Alder Works, to p\.raman@harbour-legal\.example, 1 attachment\(s\)/, 'a forward draft'],
     [/\| MARK +\| #101 Draft settlement terms \| marked as read/, 'a mark'], [/\| PREVIEW +\| move #101 #102 #1204 \| to Alder Works\/Archive/, 'a preview of a move'], [/\| REFUSED +\| mail_move_messages \| The user chose "Do not move" in the window on the Mac\. Nothing was changed\./, 'a "no" in the window'], [/\| REFUSED +\| mail_move_messages \| There was no answer in the window on the Mac within 45 seconds, or the window was closed/, 'a window not answered'],
     [/\| MOVE +\| #1204 Re: Draft settlement terms \| Alder Works\/INBOX -> Alder Works\/Archive \(now #\d+\); approved in the window on the Mac/, 'a move, from where to where, with the new number'], [/\| DELETE +\| #303 Договор поставки \| Alder Works\/INBOX -> Alder Works\/Deleted Messages \(the Trash\) \(now #\d+\); the first of 2, moved alone and seen in its new place before the others were asked for; approved in the window on the Mac/, 'a move to the Trash'], [/\| REFUSED +\| mail_delete_messages \| \d messages? (is|are) already in the Trash/, 'the refusal to touch the Trash'],
-    [/\| REFUSED +\| mail_create_mailbox \| Mail Files does not make a mailbox "On My Mac"/, 'a mailbox that was not made'], [/\| REFUSED +\| mail_set_status \| Mail is not open\./, 'Mail closed'], [/\| REFUSED +\| mail_set_status \| Mail did not answer within 8 seconds/, 'Mail not answering'], [/\| ERROR +\| mail request \| stopped after 2 of 5: Mail refused the request/, 'a series that stopped'], [/\| CHECK +\| with Mail \| passed: \d+ of \d+ checks; drafts and changes on/, 'the self-check with Mail'], [/\| REFUSED +\| mail_create_draft \| Creating drafts is switched off/, 'a draft refused before the self-check']])
+    [/\| REFUSED +\| mail_create_mailbox \| Mail Files does not make a mailbox "On My Mac"/, 'a mailbox that was not made'], [/\| REFUSED +\| mail_set_status \| Mail is not open, and this goes through Mail/, 'Mail closed'], [/\| REFUSED +\| mail_set_status \| Mail did not answer within 8 seconds/, 'Mail not answering'], [/\| ERROR +\| mail request \| stopped after 2 of 5: Mail refused the request/, 'a series that stopped'], [/\| CHECK +\| with Mail \| passed: \d+ of \d+ checks; drafts and changes on/, 'the self-check with Mail'], [/\| REFUSED +\| mail_create_draft \| Creating drafts is switched off/, 'a draft refused before the self-check']])
     ok(rx.test(log), `the log holds ${name}`);
   ok(!/Please find the agenda|Clause 4 is fine now|Priya, for your file|Até breve/.test(log), 'the log never holds the text of a draft');
   const all = fs.readFileSync(`${made.standIns.env.FAKE_MAIL_CALLS}.all`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).script);

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 
-export const VERSION = '1.3.1';
+export const VERSION = '1.5.3';
 
 // Settings left blank in the extension panel arrive as an unreplaced "${user_config.x}" placeholder.
 function clean(v) {
@@ -43,10 +43,11 @@ export function onRealStore() { return inside(mailFolder(), TRUE_MAIL) || inside
 // Settings that exist only so that the connector can be tested on made-up mail: a stand-in for the permission
 // window, a stand-in for the Mail application, the pause between requests to Mail, the gate of the self-check,
 // other places for the home folder and the list of accounts, a stand-in for the tool that marks saved files, and (1.1.1)
-// the wait of the catch-up after a slow answer. On the real store they are IGNORED, whatever they
+// the wait of the catch-up after a slow answer, and (1.4.0) a stand-in for the Keychain, stand-ins for the hosts of
+// the network with the certificate they use, and a stand-in for opening the browser for the Microsoft sign-in. On the real store they are IGNORED, whatever they
 // are set to: the rules of the connector have no switch that turns them off. (The status report names any that
 // are set.) These names are read nowhere else in the program.
-const TEST_ONLY = ['MAILFILES_CONFIRM_CMD', 'MAILFILES_MAIL_CMD', 'MAILFILES_MAIL_PAUSE_MS', 'MAILFILES_PREFLIGHT_GATE', 'MAILFILES_HOME_DIR', 'MAILFILES_ACCOUNTS_DB', 'MAILFILES_MARK_CMD', 'MAILFILES_WINDOW_SECONDS', 'MAILFILES_CLICK_SECONDS', 'MAILFILES_REQUEST_SECONDS', 'MAILFILES_SETTLE_SECONDS', 'MAILFILES_CATCHUP_WAIT_SECONDS'];
+const TEST_ONLY = ['MAILFILES_CONFIRM_CMD', 'MAILFILES_MAIL_CMD', 'MAILFILES_MAIL_PAUSE_MS', 'MAILFILES_PREFLIGHT_GATE', 'MAILFILES_HOME_DIR', 'MAILFILES_ACCOUNTS_DB', 'MAILFILES_MARK_CMD', 'MAILFILES_WINDOW_SECONDS', 'MAILFILES_CLICK_SECONDS', 'MAILFILES_REQUEST_SECONDS', 'MAILFILES_SETTLE_SECONDS', 'MAILFILES_CATCHUP_WAIT_SECONDS', 'MAILFILES_KEYCHAIN_CMD', 'MAILFILES_TEST_HOSTS', 'MAILFILES_TEST_CA', 'MAILFILES_OPEN_CMD', 'MAILFILES_SIGNIN_SECONDS'];
 export function testSetting(name) {
   if (!TEST_ONLY.includes(name)) throw new Error(`${name} is not a setting for the tests`);
   return onRealStore() ? '' : clean(process.env[name]);
@@ -73,12 +74,14 @@ export function dataDir() {
   return c ? expandHome(c) : path.join(os.homedir(), 'MailFilesConnector');
 }
 
-// Accounts and mailboxes that are never read into the search index and never searched. Separated by ";".
-// An entry is an account ("Work") or a mailbox of an account ("Work/Archive/2019"). The program itself names none.
-export function noIndexList() {
-  const raw = clean(process.env.MAILFILES_NO_INDEX);
-  if (!raw || /^none$/i.test(raw)) return [];
-  return raw.split(';').map((s) => s.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
+// A setting that is a list, separated by ";" (the accounts and mailboxes of "Do not index": "Work" or "Work/Archive/2019"; the folders in Tresorit
+// closed to Mail Files: "Vault/Passwords"). They come from the settings only: the program names none of its own. Three things are told apart:
+// filled in, "none", and empty, which a new installation leaves behind (lib/settings.js, 1.5.3).
+export function listSetting(raw) {
+  const s = clean(raw);
+  if (/^none$/i.test(s)) return { state: 'none', list: [] };
+  const list = s.split(';').map((x) => x.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
+  return { state: list.length ? 'filled' : 'empty', list };
 }
 
 export function backgroundIndexEnabled() { return !isOff(process.env.MAILFILES_BACKGROUND_INDEX); }
@@ -96,16 +99,6 @@ export function tresoritFolders() {
   const out = [];
   try { for (const n of fs.readdirSync(path.join(home, 'Library', 'CloudStorage'))) if (/^tresorit/i.test(n)) out.push(path.join(home, 'Library', 'CloudStorage', n)); } catch { /* none */ }
   return out;
-}
-
-// Folders inside Tresorit that are closed to Mail Files: nothing is saved there and nothing is taken from there.
-// Each is a path that begins with the name of its tresor; several are separated by ";". They come from the setting
-// only: the program names no folder of its own. Left blank (or "none"), no folder is closed, and the status and the
-// self-check say so plainly.
-export function tresoritClosed() {
-  const raw = clean(process.env.MAILFILES_TRESORIT_CLOSED);
-  if (!raw || /^none$/i.test(raw)) return [];
-  return raw.split(';').map((s) => s.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
 }
 
 // Fonts for the PDF, in order of preference: the first is used, the others fill in the characters it lacks.

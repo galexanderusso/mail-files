@@ -2,7 +2,7 @@
 
 A connector between Claude and the mail that Apple Mail has stored on this Mac.
 
-This is version 1.3.1.
+This is version 1.5.3.
 
 ## What it does
 
@@ -26,8 +26,25 @@ This is version 1.3.1.
   received, but their lines may be wrapped differently from the original, so such an .eml may not be the
   original byte for byte. The reply and the access log say for every exported message which of the two it is.
 - **Prepares drafts**: a new message, a reply or a forward, with files attached, left in Drafts for you to
-  read and send yourself. The text is set in Tahoma 15, and no signature is added. But Mail keeps such text
-  in its "quoted" form: see "Drafts and Mail's quoted form" below before you send one.
+  read and send yourself. The text is set in Tahoma 15, and no signature is added. For an account whose credential
+  is set (see "Credentials" below), Mail Files writes the draft itself and places it on the account's server, as
+  ordinary text. For any other account the draft is made by Mail's scripting, and Mail keeps such text in its
+  "quoted" form: see "Drafts and Mail's quoted form" below before you send one. When another draft of the same conversation, or with the
+  same subject, lies in Drafts, the reply names it first, with its kind (a reply, a forward or new), and Claude asks you whether
+  both are meant: a reply and a forward of one message are two letters.
+- **Changes a draft that is there already** (since 1.5.0), instead of making a second one: the subject, your text, the
+  recipients, the files. What is not named stays, and a reply stays in its thread. For an account whose credential is set.
+  Claude shows you first what would change and what would stay. Then a window opens on the Mac, on every account (on
+  Exchange too since 1.5.1): after your click a new version is placed in Drafts and read back, and only then the old one is
+  moved to the Trash (on Exchange to Deleted Items), where you can take it back. The old one is only moved, never erased. If the
+  new version does not come back as it should, Mail Files moves that one to the Trash (on Exchange to Deleted Items) instead, and
+  the old draft stays as it was (since 1.5.2); on iCloud, whose server cannot move a message in one step, both drafts stay, as in
+  1.5.1. A
+  draft that is open in a window of Mail is refused until you close it; it may then have been saved anew, with a new number. When that
+  window shows the subject with "(draft)" after it, though the draft has its real subject by now, close it WITHOUT saving: Mail may
+  hold it there without its files. Then see that the draft still holds them.
+  After every change the reply says first whether Mail shows the new version yet, and whether it still lists the old one: send
+  the draft from Mail only once Mail shows the new version, and never the old one.
 - **Marks** messages as read or unread and sets or clears their flag.
 - **Moves** messages to another mailbox, or to the Trash. Only after you have approved it in a window on the
   Mac. A message counts as moved only when the connector has seen it in its new place: the first message of a
@@ -35,60 +52,86 @@ This is version 1.3.1.
   reply begins with a warning that says where to look for it.
 - **Makes new mailboxes**, one or up to 10 at once, at the top level of a mail account or inside a mailbox of it,
   after your approval in a window on the Mac: on iCloud and Google accounts by Mail's own scripting; on other IMAP
-  accounts the same, at the top level only; on an Exchange account through Mail's own "New Mailbox", which the
-  connector fills in and confirms (see "The switch Claude Helper (Plugin)" below). For a mailbox inside a mailbox
-  on Exchange the connector first selects that mailbox in Mail's sidebar, so that "New Mailbox" opens with it as
+  accounts the same, at the top level only. On an Exchange account signed in to Microsoft in Mail Files (see
+  "Credentials" below) it is made on the server, through Microsoft Graph: Mail is not asked, "created" is said when the
+  server has answered with the new folder, and Mail shows it after its next look at the server. On an Exchange
+  account that is not signed in it is made through Mail's own "New Mailbox", which the
+  connector fills in and confirms (see "The switch Claude Helper (Plugin)" below). On that way, for a mailbox inside a
+  mailbox, the connector first selects that mailbox in Mail's sidebar, so that "New Mailbox" opens with it as
   the place. Mail shows "New Mailbox" as a window of its own while it is in the background, and as a sheet on its
   main window while it is in front; the connector works with either. A mailbox that Mail's scripting makes on an
-  Exchange account exists on the Mac only and never reaches the server, so that way is never used there. It says
+  Exchange account exists on the Mac only and never reaches the server, so that way is never used there. Through Mail it says
   "created" only when Mail shows the mailbox: on Exchange when Mail's index holds the server's identifier for it,
   inside a mailbox on iCloud and Google when Mail's scripting shows it there. Several are made one after another,
-  and the first that fails stops the rest. On Exchange only about four or five fit in one request: Claude goes on with
+  in alphabetical order, each before the mailboxes inside it, and the first that fails stops the rest. Through Mail's "New Mailbox" only about four or five fit in one request: Claude goes on with
   the rest in the next request, without a new window. A mailbox "On My Mac", or inside a mailbox on another IMAP
   account, you make by hand in Mail (menu Mailbox, New Mailbox). On an Exchange account nothing is moved into a mailbox the server
   does not have; the status of the connector names such mailboxes.
-- **Renames a mailbox** at the top level of an iCloud, Google or other IMAP account, after your approval in a
+- **Renames a mailbox** of an iCloud or Google account, or at the top level of another IMAP account, by Mail's
+  scripting, after your approval in a
   window on the Mac, and says "renamed" only when Mail's index shows the same mailbox under the new name. The
-  preview says how many of Mail's rules name the mailbox. On an Exchange account it renames nothing: it gives
+  preview says how many of Mail's rules name the mailbox. On an Exchange account signed in to Microsoft in Mail
+  Files it renames the folder on the server, through Microsoft Graph, after the same approval; Mail shows the new name
+  after its next look at the server. On an Exchange account that is not signed in it renames nothing: it gives
   the folder's identifier on the server, with which Claude can rename it through the Microsoft 365 connector.
   `mail_mailbox_server_id` gives that identifier too, and only reads.
 - **Deletes an empty mailbox** (since 1.3.0), one or up to 10 at once, deepest first, on an iCloud, Google or
   Exchange account, after your approval in a window on the Mac. Only a mailbox that holds no message and no other
-  mailbox, by Mail's index and by Mail's own scripting at that moment; never a standard mailbox (Inbox, Sent,
+  mailbox at that moment, by Mail's index and by Mail's own scripting (or, through Microsoft Graph, by the server); never a standard mailbox (Inbox, Sent,
   Drafts, Trash, Junk, Archive, Google's own and their kin), never one inside Trash, Junk, Drafts or Outbox, never
   "On My Mac", not on another IMAP account. **It cannot be undone.** On an Exchange account the folder is deleted on
-  the server too and does not go to Deleted Items. Mail's scripting refuses to delete a mailbox, so the connector
+  the server too and does not go to Deleted Items. On an Exchange account signed in to Microsoft in Mail Files it is
+  deleted on the server, through Microsoft Graph, without Mail, and "deleted" is said only when the server no longer finds
+  it. On every other account it goes through Mail. Mail's scripting refuses to delete a mailbox, so the connector
   selects it in Mail's sidebar by Mail's scripting, reads the selection back (twice, the second time just before
   the click), uses Mail's own menu item "Delete Mailbox...", and presses "Delete" in Mail's own question only when
   that question names the mailbox in full; otherwise "Cancel". It says "deleted" only when Mail no longer shows the
-  mailbox, and on Exchange only when Mail's index has lost it too. The preview says how many of Mail's rules name
+  mailbox, and on Exchange only when Mail's index has lost it too. On either way the preview says how many of Mail's rules name
   the mailbox. A mailbox that still holds messages is refused: move them first, if you want that.
 - **The window is yours.** An assistant that can control the screen never answers it, also when asked to.
 
 ## What it never does
 
 - **It cannot send mail.** There is no function for it in the program, and none of the requests it makes to
-  Mail is a request to send.
+  Mail or to a server is a request to send.
 - **It never writes to Mail's own store.** It reads Mail's files and works from a private copy of Mail's index
   that it keeps in its own data folder. It takes no lock on Mail's files.
 - **It never erases a message.** Deleting a message means moving it to the Trash of the account. A message
-  already in the Trash is left alone, and the Trash is never emptied. The one thing it deletes for good is an
-  empty mailbox, on your click (above); never one that holds a message or another mailbox.
-- **It opens no network connection** and never handles a password.
+  already in the Trash is left alone, and the Trash is never emptied. It deletes for good only one thing, after your
+  click: an empty mailbox (above), never one that holds a message or another mailbox. (Since 1.5.1 a file you take out of
+  a draft on Exchange is no longer erased: it stays in the old version of the draft, in Deleted Items.)
+- **It leaves messages scheduled with Send Later alone** (since 1.4.0). Mail keeps them in a mailbox of its own. Nothing is
+  moved out of it, into it or from it to the Trash, no message in it is marked or flagged, nothing is made inside it, and
+  it is never renamed or deleted. Mail is asked nothing about a message in it. No other mailbox at the top level of an account
+  is given its name. Its messages can be read: name the mailbox "Send Later" in a search; otherwise searches leave it out, as they leave out
+  Drafts. To cancel or change a scheduled message, open Send Later in Mail and do it there by hand.
+- **It connects to five hosts and nothing else** (four since 1.4.0, the fifth since 1.5.0), over TLS with the certificate
+  checked: `imap.mail.me.com` and `imap.gmail.com` (port 993) for drafts on iCloud and Google, `graph.microsoft.com` and
+  `login.microsoftonline.com` (port 443) for drafts and folders on Exchange, and `outlook.office365.com` (port 443) for the
+  larger files of a draft on Exchange, which Microsoft takes there; and, for the one moment of the Microsoft sign-in,
+  it listens on 127.0.0.1 for one answer. Only for an account whose credential you have set; everything else stays on
+  this Mac. Every connection is in the access log. No SMTP of any kind, no Graph `/send`, and the Microsoft
+  permission asked for is `Mail.ReadWrite`, never `Mail.Send`.
+- **A password is typed only into its own window on the Mac**, never into the chat, and kept only in the Mac's
+  Keychain (see "Credentials" below).
   It asks the operating system once who the user is, to find the user's true home folder. That is a
   look-up on this computer and not a network connection.
-- **It never starts Mail.** Drafts and changes need Mail to be open; reading does not. It opens a window of
-  Mail for one purpose only: a main window, when none is open, before it makes a folder on an Exchange account.
+- **It never starts Mail.** What goes through Mail needs Mail to be open; reading does not, and neither does what
+  goes straight to a server ("The two halves" below says which is which). It opens a window of Mail for one purpose
+  only: a main window, when none is open, before it makes a folder on an Exchange account or deletes an empty
+  mailbox through Mail's own menu.
 - **It never brings Mail to the front** and never raises or arranges Mail's windows. (Mail may come to the front
   by itself when "New Mailbox" opens, or when it asks whether to delete a mailbox.)
 - **It never types into Mail.** No keystroke, no key code. In Mail's "New Mailbox" it sets the name as
   the value of the name field, and presses only the menu item, the list "Location" and its one item, and "OK"
   or "Cancel". For deleting an empty mailbox it presses only the menu item "Delete Mailbox..." and "Delete" or
   "Cancel" in Mail's own question.
-- **It starts no program but three, each for one purpose:** the system's script runner for requests to Mail
+- **It starts no program but five, each for one purpose:** the system's script runner for requests to Mail
   (and, for making a folder on an Exchange account and for deleting an empty mailbox, to System Events about
-  Mail's windows), the same for its
-  own permission window, and the system's `xattr` tool to mark saved files as having come from outside.
+  Mail's windows), the same for its own permission window and the password window, the system's `xattr` tool to
+  mark saved files as having come from outside, the system's `security` tool for the Keychain (the secret given on
+  its standard input, never on a command line), and `open` for the Microsoft sign-in page, with an address built
+  from fixed parts.
 - **It lets no attached document hold it up.** Documents come from strangers. Each one is read in a separate
   thread of the connector's own program, which is given the bytes of the document and nothing else: no file,
   no folder, no way to start a program or open a connection. The connector stops that thread from outside when
@@ -100,9 +143,13 @@ This is version 1.3.1.
 | Half | How it works | Used for | Needs Mail open |
 | --- | --- | --- | --- |
 | Reading | Reads Mail's message files and a private copy of Mail's index | Finding, reading, attachments, export | No |
-| Acting | Asks the Mail application, one small request at a time | Drafts, marks, move, move to Trash, new, renamed and deleted mailboxes | Yes |
+| Acting, through Mail | Asks the Mail application, one small request at a time | Marks, move, move to Trash, on every account; new, renamed and deleted mailboxes, and drafts, where the next line does not apply | Yes |
+| Acting, on the server (since 1.4.0) | Signs in to the account's own server with the credential you have set, over TLS | Drafts on iCloud, Google and Exchange, made and changed (since 1.5.0); new, renamed and deleted folders on Exchange | No; but changing a draft on iCloud needs it, since the old version goes to the Trash through Mail |
 
-The acting half asks Mail one thing at a time, with a pause between requests and a short time limit. If Mail
+Reading asks Mail for one thing: to bring down a message it has not downloaded yet, when Mail is open (see "Limits").
+Both ways of acting are switched on by the self-check with Mail, which needs Mail open once for each version.
+
+Mail is asked one thing at a time, with a pause between requests and a short time limit. If Mail or a server
 does not answer, the connector says so and stops. It does not try again by itself. If a series of changes
 fails part-way, it stops at once and reports what was done and what was not.
 
@@ -115,6 +162,9 @@ fails part-way, it stops at once and reports what was done and what was not.
   that is closed or left unanswered for 45 seconds changes nothing and closes by itself. Claude is then told
   so, and can ask again when you are at the Mac. Stopping a request in the Claude app does not close the
   window: it stays on the screen, and a click in it still counts, until its 45 seconds are over.
+- Changing a draft that is there already (since 1.5.0): Claude first shows what would change and what would stay. The
+  window on the Mac opens after your yes, every time and on every account (on Exchange too since 1.5.1), before anything is
+  placed.
 - Marking as read and flagging need no window. They are logged.
 - At most 50 messages per request for marks, moves and deletes.
 
@@ -128,15 +178,17 @@ Control and Data Access.
   windows, the permission windows of Mail Files and of Tresorit Files included. A program could then press
   "Move" or "Create" in such a window itself. Mail Files never presses its own window.
 - **Why Mail Files needs it:** to make a folder on an Exchange account, through Mail's own "New Mailbox", and
-  (since 1.3.0) to delete an empty mailbox on any account, through Mail's own menu item "Delete Mailbox...".
+  (since 1.3.0) to delete an empty mailbox, through Mail's own menu item "Delete Mailbox...". An Exchange
+  account signed in to Microsoft in Mail Files needs it for neither: its folders are made and deleted on the server.
+  On iCloud and Google it is needed for deleting a mailbox only.
   Nothing else in Mail Files needs it.
-- **Keep it off** except while folders are being made on the Exchange account or mailboxes deleted. While it reads on, the status
+- **Keep it off** except while folders are being made or mailboxes deleted in one of those ways. While it reads on, the status
   of the connector and every permission window carry the line: "Claude Helper (Plugin) is switched on:
   programs can press buttons in this window. Switch it off in Privacy & Security > Device Control and Data
   Access when you are not making folders on the Exchange account or deleting mailboxes." Mail Files finds that out by one harmless
   question to System Events, which reads nothing of any window. When that question gets no answer, the status
   and the windows say that it may be on.
-- While it is off, making a folder on the Exchange account says: "Making folders on the Exchange account
+- While it is off, making a folder on an Exchange account that is not signed in says: "Making folders on the Exchange account
   needs Claude Helper (Plugin) switched on under Privacy & Security > Device Control and Data Access. It is
   off. Nothing was done." A small window of Mail Files on the Mac says the same, with one button "OK"; it
   approves nothing and closes by itself after 45 seconds. Deleting a mailbox while it is off says the same in
@@ -160,10 +212,37 @@ Control and Data Access.
 2. Give Claude Full Disk Access: System Settings, Privacy & Security, Full Disk Access. macOS protects Mail's
    folder, so the connector cannot read it otherwise. Quit and reopen Claude afterwards.
 3. Install the connector and ask Claude to run the self-check (`mail_preflight`). It tries every function on
-   made-up messages in a scratch folder and then looks at the real store. It does not contact Mail.
+   made-up messages in a scratch folder and then looks at the real store. It does not contact Mail. For an
+   account whose credential is set it signs in to that server once, reading only.
 4. With Mail open, ask Claude to run the self-check with Mail (`mail_preflight` with `with_mail`). macOS asks
    once whether Claude may control Mail: allow it. The check asks Mail a few questions and changes nothing.
    Only when it has passed are drafts and changes switched on.
+
+**To update, install the new version over the one that is there. Do not remove the old one first.** Removed and installed
+anew, the connector comes with empty settings. Installed over, it keeps them, as far as was seen. But when the file is of the same
+version or an older one, the Claude app was seen to remove the installed one first, and the settings came back empty. So copy the
+settings before every installation, and look at them after it.
+
+Should settings come back empty all the same, Mail Files says so (since 1.5.3). It notes what is filled in for four settings in
+its data folder (`settings-noted.json`, for your user of the Mac only): the folders in Tresorit closed to Mail Files, the list "Do
+not index", and the two Microsoft identifiers. The note holds no password and nothing else of a sign-in. When one of them is empty
+although it was filled in before:
+
+- the status and both self-checks say it first, and so does every reply that saves into Tresorit or attaches from it while the
+  closed folders are empty: THE CLOSED FOLDERS CAME BACK EMPTY, with their names;
+- the folders stay closed, and "Do not index" goes on as it was, until you fill the setting in again. If you mean it to be empty,
+  write `none` there;
+- the two identifiers are shown, so that you can copy them into the settings. Mail Files does not use them from the note. If you
+  do not want the Microsoft sign-in any more, write `none` for them: Mail Files keeps that as your answer and says nothing more,
+  also when the setting is empty later, until an identifier is filled in again.
+
+A note that is there but cannot be read is not guessed at: until the settings are filled in or say `none`, nothing is saved into
+Tresorit or attached from it, and nothing new is read into the search index. The line in the access log at each start says which
+settings are filled in, and how many folders are closed now and were before.
+
+The note is there only once 1.5.3 has run with the settings filled in. So after the first update to 1.5.3, look at the line "Closed
+to Mail Files" in the status. Whoever goes back to 1.5.2 or older must fill in the closed folders at once: those versions do not
+know the note, and until then no folder is closed.
 
 After an update of the connector or of macOS, drafts and changes are switched off again until the self-check
 with Mail has passed anew.
@@ -181,20 +260,71 @@ The search index holds the text of your mail. It lies in the data folder (`MailF
 home folder unless you chose another), outside Mail's own folder, which macOS protects. The connector therefore
 closes the data folder and everything in it to everyone but your own user of the Mac, and its self-check
 confirms that. Anyone who can use the Mac as you can read it, as they can read your mail.
-| Do not index | Accounts and mailboxes that are never read into the search index and never searched. Empty by default. On a Google account a label is a mailbox: a message that carries a label on this list is left out too, wherever it lies (since 1.1.0). |
+| Do not index | Accounts and mailboxes that are never read into the search index and never searched. Empty by default; `none` means that nothing is kept out. On a Google account a label is a mailbox: a message that carries a label on this list is left out too, wherever it lies (since 1.1.0). |
 | Read messages in the background for fast search | On by default. Starts after the self-check has passed. |
 | Also read the words inside attachments | On by default. Switched off, the words of attachments are taken out of the search index again, and a search by words says that attachments were not searched. |
 | Also cover accounts that are switched off in Mail | Off by default: mail left on disk by such an account is ignored. |
+| Microsoft sign-in: the app ID | Since 1.4.0, for an Exchange account: the Application (client) ID of the app "Mail Files" that your organisation registers. Empty by default; then drafts and folders on Exchange go by Mail as in 1.3.0. |
+| Microsoft sign-in: the organisation ID | Since 1.4.0: the Directory (tenant) ID of your organisation, from the same registration. Empty by default. |
 
 ## Known limits of this build
 
 What is known, and what this build does not repair:
 
-- **Drafts are in Mail's quoted form** (see "Drafts and Mail's quoted form" below). A letter sent from such a
+- **App passwords in the Keychain (1.4.0).** The app password of an iCloud or a Google account is kept in the
+  Keychain of this Mac. Any program running under your account can read it there with `security`, without a
+  question from macOS. Such a password opens the whole mailbox and could be used to send mail. The status shows
+  the date each was set: revoke it at account.apple.com or myaccount.google.com when it is no longer needed.
+- **A folder deleted on Exchange is not in Deleted Items (1.4.0).** A trial on real mail showed it, through Microsoft
+  Graph as through Mail's menu. Do not count on getting it back.
+- **A draft placed on the server leaves Drafts when Mail sends it:** so it was in the trials on iCloud, Google and Exchange.
+  (With rc.3, before such drafts carried the two marks Mail puts on its own, some stayed.) If one is still listed in Drafts
+  after it has been sent, delete it there by hand, so that it is not sent twice.
+- **The sender's name on a draft (1.4.0)** is the full name set in Mail for the account, as it was at the last self-check with
+  Mail. It is set in Mail, under Settings, Accounts, the account, Account Information, Email Address. After a change there, run
+  the self-check with Mail again. The status shows the name of each account.
+- **Drafts on the server are seen by Mail at its next look** (1.4.0): a draft placed in Drafts on the server appears
+  in Mail when Mail next checks that account. The reply says whether Mail's index had it already.
+- **Larger files in a draft on Exchange (1.5.0):** Microsoft Graph takes about 4 MB for a whole draft at once, about 2 MB of
+  files. A larger draft is made in parts: the letter first, without its recipients, then the files one after another, and the
+  recipients last, so that a half-finished draft cannot go out. A draft that has no recipient at all carries "(draft)" in its subject
+  while its files go up, and gets its real subject last (1.5.2), because Mail was seen to keep its first copy of such a draft, without
+  the files, until it saw another subject. For that Mail Files may wait up to 30 seconds, and only while Mail is open. What does not
+  fit in the time of one request goes on in the next. A file that does not go up in the whole time of a request on your connection is left out, and the reply says so.
+  Microsoft takes up to 150 MB, but an Exchange account may by default send 35 MB and receive 36 MB, and files
+  grow by a third on the way: above 25 MB the reply warns.
+- **Changing a draft (1.5.0)** works on the account's server only. Without the credential Mail Files says what to do instead.
+  It finds your own text by the place where the quote or the forwarded message begins. Where that cannot be told
+  for certain the text is not changed (the rest can be), and formatting, pictures or a signature in the text that is replaced are lost; the
+  preview says so. On iCloud and Google, where the server does not move a message in one step, the old version goes to the Trash
+  through Mail, which then has to be open. An open draft is recognised by the title of its window. A draft without a
+  subject cannot be recognised so: it is refused while Mail shows any window other than its main windows (minimised or on
+  another desktop included), until you close them.
+- **Changing a draft on Exchange (1.5.1)** reads the old version whole, as the server keeps it, and places a new version
+  beside it; so it is done for drafts whose files come to 25 MB at most. A larger one is refused for a change: make it
+  again, and move the old one to the Trash. Just before the old one is moved, Mail Files looks at it once more: if it was
+  changed meanwhile (in Outlook, say), it is left where it is, and the reply names both. A reply whose subject is changed
+  may be counted by Exchange to a conversation of its own; the reply says so. Nothing of the old one is erased: it lies
+  in Deleted Items until you empty it there yourself.
+- **Mail saves a draft anew when it has been open** (1.5.0), also when nothing in it was changed: it then has a new number.
+  That was seen when its window was opened as well as when it was closed. A change you make by hand in Mail is saved as a new
+  message too, so Mail Files sees it as another draft, not as a change of the same one. Search for the draft again after it was
+  open in Mail.
+- **Mail shows the new version of a draft after its next look at the server** (1.5.1). Until then it shows the old one.
+  The reply says so in its first lines, and says when Mail lists the old one still. Send a changed draft only once Mail
+  shows the new version (Mailbox > Synchronize asks Mail to look). In 1.5.0 a draft on Exchange was changed in place, and
+  Mail did not show a change of its text at all, also not after Synchronize and not after Mail was opened again; that is
+  why a change is a new version there too since 1.5.1.
+- **Other drafts of the same conversation or subject** are what Mail's index holds at that moment: a draft Mail has not seen yet is
+  not named. Their kind is read from the subject ("Re:", "Fwd:" and their kin).
+- **The Exchange route needs the organisation** to register the app; without it drafts and folders on the Exchange
+  account take the 1.3.0 route through Mail.
+
+- **Drafts made by Mail's scripting are in Mail's quoted form** (an account without its credential; see "Drafts and Mail's quoted form" below). A letter sent from such a
   draft was looked at in Gmail in the browser and in Outlook: in both the text is not indented, has no bar at
   the left, and nothing is folded away. It has not been seen in classic Outlook on Windows. From the iCloud
   and the Google account the plain-text part of the letter still begins every line with ">".
-- **A draft begins with an empty line.** Mail puts an empty line above the text a program hands it, as part of
+- **A draft made by Mail's scripting begins with an empty line.** Mail puts an empty line above the text a program hands it, as part of
   that "quoted" form; Mail Files cannot leave it out. The reply after every draft says so ("First line: EMPTY"):
   delete it in Mail before the draft is sent.
 - **Files lost from a draft.** On 30 November 2026 Mail saved two drafts on the Exchange account without some of
@@ -208,21 +338,21 @@ What is known, and what this build does not repair:
   of the window says so. The access log has a line ("CANCEL") for every notice of a cancelled request that
   does reach the connector.
 - **A reply to all with other people in copy has not been seen yet.** Every test message so far was between
-  addresses of one person, and Mail leaves one's own addresses out of a reply to all. Read the recipients
+  addresses of one person, and one's own addresses are left out of a reply to all (by Mail, or by Mail Files in a
+  draft it places on the server). Read the recipients
   of such a draft before you send it.
-- **Few Macs tested.** The tests on real mail were made on one Mac; the self-check with Mail has also passed on a
-  second Mac (1.1.2). Other Macs and other versions of macOS have not been tested.
 - **A mailbox Mail made on this Mac only, on an Exchange account, can make Mail crash** when Account Info is
   opened in Mail (finding 21). The status of the connector names such mailboxes: remove them by hand in Mail at
   once, and do not open Account Info while one exists.
 - **A new mailbox on a Google account** reaches Gmail at once, but Mail's index on this Mac was seen to show it
-  only after Mail had been quit and opened again. The reply then says "Created at Google", and Mail Files can
+  only after Mail had been quit and opened again. Let Mail finish its look at the server first, then quit it and open
+  it again: once, done too quickly, was not enough. The reply then says "Created at Google", and Mail Files can
   use the mailbox after that. Mail Files never quits or starts Mail.
 - **A draft on a Google account is listed twice** for a while, once in Drafts and once in "All Mail" (small
-  finding f).
+  finding f). Just after it is made it may be in "All Mail" only: it can be changed once Mail shows it in Drafts.
 - **A moved message is listed twice** for a while on an Exchange account, in Mail's index, in its old and its
   new place (small finding g). The connector counts a message as moved when it has seen it in its new place.
-- **On an Exchange account Mail Files does not rename a mailbox.** It gives the folder's identifier on the
+- **On an Exchange account not signed in to Microsoft in Mail Files, Mail Files does not rename a mailbox.** It gives the folder's identifier on the
   server, for any folder, also one inside another, and Claude renames it through the Microsoft 365 connector;
   Mail shows the new name after its next sync with the server, a minute or two later. Until then Mail Files
   finds the folder under its old name or by its identifier, and says so when it is asked for by the new one.
@@ -232,8 +362,10 @@ What is known, and what this build does not repair:
   Mac only; nothing is moved into either. Since 1.1.2 the same is asked on iCloud, Google and other IMAP
   accounts, for at most 20 mailboxes of each account, the shorter paths first, so a further entry of that kind may
   go unseen; a mailbox under one that Mail does not show counts as left too, without asking. Until it is known to
-  be harmless, do not open Account Info in Mail while such an entry is in the index.
-- **The time for filling in "New Mailbox"** (15 seconds kept free) rests on the trials; the access log keeps,
+  be harmless, do not open Account Info in Mail while such an entry is in the index. A folder deleted through Microsoft
+  Graph (1.4.0) can leave such an entry too; Mail Files remembers it with its date, does not use it, and the status names it
+  as "deleted by Mail Files on ..., left in Mail's index".
+- **The time for filling in "New Mailbox"** (15 seconds kept free; the route through Mail's windows only) rests on the trials; the access log keeps,
   for every folder made on Exchange, how long the new main window was given, when "New Mailbox" came and in
   which form, and how long the filling took.
 
@@ -248,8 +380,11 @@ moves, the identifier for renaming) must then be looked at again.
   and the self-check with Mail has passed for its account. When it is not here within the time of a request,
   it is reported as "not on this Mac", never passed over silently. Bringing a message down took Mail from under
   a second to about 12 seconds in the trials.
-- Any request to Mail about a message (a mark, a move, a reply or a forward) makes Mail download it, if it was
+- Any request to Mail about a message (a mark, a move, a reply or a forward made by Mail's scripting) makes Mail download it, if it was
   not on this Mac. That was seen on 30 November 2026; read marks stayed as they were.
+- Some senders' systems write a Message-ID with text after its closing ">" (seen on a message of April 2022).
+  Mail's scripting then answers only the part inside the brackets. Mail Files compares it with the message's own
+  header and takes it as the same message, as it should (finding 26).
 - The mark on saved files is set in the form macOS uses for a download. Whether macOS 27 treats a file marked
   by the connector exactly as one saved from Mail is confirmed on the Mac during the first tests on real mail.
   If the mark cannot be set, the files are saved all the same and the reply says they are not marked.
@@ -278,6 +413,12 @@ moves, the identifier for renaming) must then be looked at again.
 - An .eml of a message that Mail stores in parts is put together again by the connector. Its attachments are
   byte for byte the ones that were sent. The .eml as a whole equals the original only when the sender wrapped
   the attachment's lines as the connector does (76 characters). The export says which messages this concerns.
+- Whether a message has an attachment (since 1.5.3): Mail Files looks at the message itself and keeps a list of its own, because
+  Mail's index leaves some files out and counts pictures inside the text, such as a logo in a signature. Pictures shown inside the
+  text (also one marked "inline" whose file name the text gives between angle brackets, `<logo.png>`), the proof of a signed message and an invitation without a file name do not count as attachments. The list is filled in the
+  background and during searches. It decides also when an attachment of the message is not on this Mac: the message still names it
+  (since 1.5.3). For a message not looked at yet, or not on this Mac at all, Mail's index decides, and the reply says so. Mailboxes on the list "Do not index" are not in the list either. A search by the name of a file finds pictures inside the
+  text too.
 - Words inside attachments are found for: PDF with text in it, Word, Excel, PowerPoint (.docx, .xlsx, .pptx),
   plain text, CSV, RTF and HTML. NOT for: scanned PDFs and pictures (there is no text recognition), the older
   Office formats (.doc, .xls, .ppt), archives, documents closed with a password, and attachments that are not
@@ -293,6 +434,31 @@ moves, the identifier for renaming) must then be looked at again.
   high for a while: macOS takes freed memory back when it needs it, not at once.
 - Words in languages written without spaces (Chinese, Japanese) are found as whole runs of text, not as parts.
 
+## Credentials (since 1.4.0)
+
+With a credential set for an account, Mail Files places a draft straight into that account's Drafts folder on the
+server, written by Mail Files itself: ordinary text at quote level 0, Tahoma 15, no empty first line, no signature.
+Mail is not asked, and Mail's "quoted" form (finding 15) does not arise. Nothing is ever sent.
+
+- **iCloud and Google:** an app password. `mail_set_credential` opens a window on the Mac in which you type it; the
+  text is hidden as you type. Mail Files signs in with it once and reads the name of the Drafts folder, writing
+  nothing, and keeps it only if that works. For iCloud make an app-specific password at account.apple.com; for
+  Google an app password at myaccount.google.com/apppasswords (it needs 2-Step Verification). Three wrong tries end
+  the request; anything else that fails ends it at once, and the reply says whether the password was accepted. At iCloud Mail Files signs in with the part of your address before the "@", and with the full address if
+  that is not taken; the reply says which it was. The Drafts folder is the one the server marks as that. Where the server
+  marks none, or several, Mail Files takes the mailbox "Drafts" that Mail has for the account, if there is exactly one and the
+  server lists it under the same name, and the reply says so.
+- **The sender of a draft** is the account's address with the full name set in Mail for that account. Where Mail has none, the
+  address stands alone, and the reply says so. A name found in older mail is never used.
+- **Exchange:** the Microsoft sign-in, in your browser, with the app "Mail Files" that your organisation registers.
+  Its two identifiers go into the connector's settings. The permissions asked for are `Mail.ReadWrite`, `User.Read`
+  and `offline_access`, never `Mail.Send`. The renewal token is kept in the Keychain. With it, drafts are made
+  through Microsoft Graph (written by Mail Files itself, as on iCloud and Google), and folders are made, renamed
+  and deleted when empty on the server.
+- `mail_forget_credential` removes it from the Keychain, after a click in the window on the Mac; drafts then go by
+  Mail's scripting again. To make it useless everywhere, revoke it where it was made.
+- Without a credential, everything works as in 1.3.0.
+
 ## The access log
 
 Every search, read, save, export, draft, mark, move, delete, preview and refusal is written to the access log
@@ -301,12 +467,15 @@ the log.
 
 ## Drafts and Mail's quoted form
 
-A draft made by the connector is not in every way a draft you have written by hand.
+This section is about drafts made by Mail's scripting: those of an account whose credential is not set. A draft that Mail
+Files places on the server itself is ordinary text and has none of this (see "Credentials" above).
+
+A draft made by Mail's scripting is not in every way a draft you have written by hand.
 
 - **What Mail does.** On current versions of macOS, Mail keeps text that a program hands it in its "quoted"
   form: inside a block marked as a quotation, with the look of a quotation switched off. It sends the letter
   so. This is how Mail treats text from any program that makes a draft for it. The connector cannot go round
-  it: every way of handing over the text that opens no window was tried on real mail, and all end the same.
+  it through Mail: every way of handing Mail the text that opens no window was tried on real mail, and all end the same.
 - **What the reader of your letter sees.** In Apple Mail the letter looks like ordinary text. In the
   plain-text version that Mail sends along, every line begins with ">". Some mail servers write that version
   anew on the way out (this was seen with an Exchange account); others do not. A mail program that does not
@@ -315,7 +484,7 @@ A draft made by the connector is not in every way a draft you have written by ha
   Mail had saved when it looked: whether the recipients, the files and the text are all there, and whether
   the text is in the "quoted" form. If something is missing it says so first. Mail saves a draft again by
   itself after a few minutes, so the reply speaks of the draft as it was at that moment.
-- **For a letter that must arrive clean:** use the draft for its wording, and paste the text into a new
+- **For a letter that must arrive clean:** set the credential of the account, so that the draft goes on the server; or use the draft for its wording, and paste the text into a new
   message in Mail.
 
 ## Saving into Tresorit
@@ -336,8 +505,9 @@ in Downloads on the way.
   Files.
 - **Folders closed to Mail Files.** In the settings: folders inside Tresorit in which Mail Files saves nothing
   and from which it attaches nothing, for example "Vault/Passwords; Archive tresor". Each begins with the name of
-  its tresor. The program itself closes no folder: if the setting is empty, no folder is closed. The status and
-  the self-check name the closed folders, or say plainly that there are none.
+  its tresor. The program itself closes no folder: with `none`, or when the setting was never filled
+  in, no folder is closed. When it comes back empty after it was filled in, the folders stay closed (see "Setting it up on a
+  Mac"). The status and the self-check name the closed folders, or say plainly that there are none.
 - **Shared tresors.** A file saved in a shared tresor reaches everyone the tresor is shared with. The reply
   says so each time.
 - **The mark of having come from outside** is set on files saved into Tresorit as everywhere. It stays on this
@@ -353,8 +523,8 @@ A draft can carry a file that lies inside one of your tresors, without the file 
 
 - **Named exactly.** Mail Files does not search Tresorit. Find the file with Tresorit Files and give its path
   as Tresorit Files shows it (beginning with the name of the tresor), or as a full path.
-- **The file is not touched.** It is not changed, moved or renamed. Mail reads it and puts a copy into the
-  draft.
+- **The file is not touched.** It is not changed, moved or renamed. Mail, or Mail Files for a draft on the server, reads
+  it and puts a copy into the draft.
 - **What is never attached:** anything from a folder that is closed to Mail Files in the settings; anything
   from a folder with "IP_quarantine" in its name, anywhere in Tresorit and whatever the settings say (such
   folders hold patent material before filing); a folder; a hidden file; and a file that a link leads to
@@ -362,12 +532,387 @@ A draft can carry a file that lies inside one of your tresors, without the file 
   The name counts in any spelling: "IP quarantine", "IP-quarantine" and "IPquarantine" are such folders too.
   The status of the connector says how many such folders it sees in Tresorit, and names them.
 - **A limit:** at most 10 files and 25 MB from Tresorit in one draft. Beyond that nothing is attached and no
-  draft is made.
+  draft is made. A draft placed on the server of iCloud or Google has a lower limit: 20 MB for the
+  whole draft as written, in which files grow by about a third. On Exchange see "Larger files" under the known limits.
 - **Before you send:** the reply lists every file taken from Tresorit with its place and its size, so that a
-  wrong file of a similar name is seen. And the connector reads its own draft back and says whether Mail kept
-  all the files.
+  wrong file of a similar name is seen. And the connector reads its own draft back and says whether Mail, or the
+  server, kept all the files.
 - **The log.** Each file is written to the access log of Mail Files as an ATTACH line with its place. This is
   the log of Mail Files; the log of Tresorit Files does not see it.
+
+## New in 1.5.3
+
+- **Attachments that Mail's index does not know.** Mail's index leaves out some files, for example a PDF that a mail program marked
+  "inline", and counts pictures inside the text as attachments. Mail Files now keeps its own list of the files each message holds,
+  read from the messages themselves, and a search for messages with an attachment goes by it, also when the attachment itself is not
+  on this Mac. Mail's index decides only for a message that is not on this Mac at all, could not be read, or was not looked at yet;
+  the reply says so. The list is filled in the background after the self-check, and the status shows how far it has got. The search
+  index is not built anew, and no document is read again.
+- **Pictures of a signature** no longer count as attachments, also when the text gives them only by their file name, such as
+  `<logo.png>`. The lists show the files first, and the pictures inside the text after them as a number.
+- **Names of attachments** that some mail programs cut into pieces, encode once more or write with percent signs are shown and found as
+  they read. When an attachment is asked for by a name that none has, the reply says so and names what the message holds.
+- **A draft that is open in Mail while its larger file goes up** ("... (draft)" in its subject) counts as open and is not changed. When the
+  server holds its real subject already, the reply says to close that window WITHOUT saving, and to see that the draft still holds its
+  files before anything is done with it.
+- **Settings that come back empty** no longer open what was closed. What is filled in is noted; the folders in Tresorit closed to Mail
+  Files and the list "Do not index" go on as noted, the status, the self-check and the replies about Tresorit say so first, and the two
+  Microsoft identifiers are shown, to be copied. Write `none` to mean an empty setting. See "Setting it up on a Mac".
+- **The status** gives the two apart: the messages that lack an attachment, and the messages that are not on this Mac.
+
+Going back to 1.5.2 is possible: it works on the same data folder, and nothing is read again there or on the way forward. The closed
+folders must then be filled in at once.
+
+Seen on real mail, on one Mac: the list filled and used, the files and signatures it is meant to tell apart, the names of two messages,
+the refusal of a draft open under its marked subject, the status, and the closed folders and the two identifiers after a new installation
+with empty settings.
+**Not seen on real mail:** the button "Don't Save" (Mail closed the window of such a draft without asking, and the draft kept its file);
+the list "Do not index" coming back empty; `none` in a setting; an attachment asked for by a name that none has.
+
+## New in 1.5.2
+
+It is 1.5.2-rc.4 after its trials on real mail, unchanged but for the version. The sections on the four test builds below say more on
+each point.
+
+- **A new folder is used at once on Exchange.** A folder Mail Files made through Microsoft Graph can hold new folders, and take
+  messages, before Mail lists it. Several folders are made in alphabetical order, on every kind of account.
+- **A false "TWO DRAFTS ARE THERE NOW" on Exchange is mended,** a fault of 1.5.1, and a new version of a draft that does not come back
+  as it should is moved away by Mail Files itself, so that the old one is left as it was. On iCloud both stay, as before.
+- **The reply says whether Mail holds the files of a draft on Exchange yet.** Until it does, do not send that draft from Mail, and do
+  not open and save it there: Mail may send or save it without the file.
+- **A larger draft on Exchange without a recipient** reaches Mail with its file. Its subject carries "(draft)" while the file goes up,
+  and gets its real subject last.
+- **The sizes** of a file taken out of a draft on Exchange, and of a picture inside its text, are those of the files themselves.
+- **The self-check** says when the settings came through a new installation empty.
+
+What the trials showed, all with made-up letters, files and folders on one Mac: folders inside new folders and a move into a new one;
+a file taken out of a draft; a draft saved anew by Mail and then changed; and, for a reply without a recipient with a file of 7 MB, the
+file and the real subject in Mail's copy within seconds of being made, of being changed, and of Mail being opened again.
+**Not seen on real mail:** a new version that fails its check; Mail open and not showing "(draft)" within the 30 seconds; a forward without
+a recipient, or several larger files in such a draft; whether Mail would really send a draft without a file it does not hold; 1.5.2 on a
+second Mac.
+
+## New in 1.5.2-rc.4
+
+A test build, not for daily use. What the trials of rc.3 on real mail found, and what was decided after them.
+
+- **A larger draft on Exchange that has no recipient, in another order.** rc.3 changed the subject of such a draft for a moment, after
+  its files, and put it back at once. In the trial Mail did not notice that, and kept its first copy without the file: Mail takes such a
+  draft again only when it sees a subject other than the one it holds. Now the draft is placed with its real subject; straight
+  after that " (draft)" is added to the subject; then the files go up; then the real subject is set, as the last request. Before that last
+  request Mail Files looks at Mail's own copy of the draft. If Mail shows the marked subject, or holds the files already, or is not open,
+  the real subject is set at once. If Mail is open and shows neither yet, Mail Files looks again every two seconds, for 30 seconds at most, and
+  then sets the real subject in any case. If one request does not have the time for it, the next one goes on, and the 30 seconds count over both.
+- **What the reply says.** When Mail showed the mark: what it says for every other draft. When the 30 seconds ran out: that Mail may keep
+  its first copy, without the files; that the draft is not to be sent from Mail nor saved there; and that it is best given its recipient
+  with mail_change_draft, which places a new version that Mail does take. When Mail was not open: that Mail Files could not see what Mail holds, and
+  to look at it once Mail is open. The access log says which of the three it was, and how many seconds were waited.
+- **The mark left on a draft.** While such a draft is not finished, its subject carries "(draft)", and the reply says so. The last request
+  is made a second time if it fails. If the real subject could not be set at all, the reply says so first, in capitals, and gives both subjects. A
+  change of a draft whose new version keeps the mark is not made, and the old draft stays.
+- A draft with a recipient is made as before: its subject is never touched, and nothing is waited for.
+
+Not seen on real mail yet as built. That Mail takes the file of such a draft once it has seen the mark was seen on 22 December 2026 on two made-up
+drafts, with the subject changed by other means than this build.
+
+## New in 1.5.2-rc.3
+
+A test build, not for daily use. What the trials of rc.2 on real mail found, and what was decided after them.
+
+- **A larger draft on Exchange that has no recipient.** In the trials Mail kept its first copy of such a draft, without its
+  large file, however long one waited. The cause was found: Mail takes a draft again when its recipients are set, which is the
+  last step of a larger draft, and a draft without a recipient has none to set. Now, when a draft or a new version of one is
+  placed in parts and has no recipient at all, Mail Files changes its subject for a moment and puts it back at once: it adds
+  " (draft)" to the subject, and then sets the real subject again. In a trial on real mail on 22 December 2026, with the subject
+  changed by other means than this build, Mail then took the draft again with its file within two minutes, and nothing was
+  left on the draft. The reply and the access log say when this was done. If the subject could not be put back, the reply says
+  so first, in capitals, gives both subjects, and says to correct it before the draft is sent; a change of a draft whose new
+  version keeps the changed subject is not made, and the old draft stays. A draft with a recipient is made as before, and its
+  subject is never touched. This is a second kind of change Mail Files may make to a message on Exchange, beside setting the
+  recipients: the subject alone, twice, on the draft it has just placed, and a check holds the code to that.
+- **A draft whose file Mail does not hold yet is not to be sent from Mail either.** The warning "MAIL DOES NOT HOLD ITS FILE ON THIS
+  MAC YET" now also says: do not send this draft from Mail until it does. The preview of a change and the line for a draft Mail
+  does not show yet say the same. Whether Mail would send such a draft without its file was not tried. The warning adds that Mail
+  usually has the file within a minute or two.
+- **Empty settings after a new installation.** A new installation can come with empty settings, also when the connector was on
+  this Mac before. "Setting it up on a Mac" says which settings to look at, and the self-check says SETTINGS TO FILL IN AGAIN in
+  one line under its result when an Exchange account was signed in before and one of the two Microsoft identifiers is missing.
+
+Not seen on real mail yet as built.
+
+## New in 1.5.2-rc.2
+
+A test build, not for daily use. What the trials of rc.1 on real mail found, and what was decided after them.
+
+- **Whether Mail holds the files of a draft on Exchange.** In the trials Mail on this Mac held a draft made by Mail Files without its
+  large file for a while, though the server held it; a draft that Mail saved anew at that time was saved without the file, on the
+  server too. Now, after a draft with files is made or changed on Exchange, the reply says beside "Mail shows it" whether Mail's copy on
+  this Mac holds each file yet, read from that copy only (Mail is asked nothing). When it does not, the reply says so plainly: do not open
+  and save the draft in Mail until it does; change it through Mail Files instead. The preview of a change says the same.
+- **A new version that does not come back as it should** is moved away for the whole change, also when it was placed in an earlier
+  request of it.
+- **On iCloud** both drafts stay in that case, as in 1.5.1, because its server cannot move a message in one step. This page and the
+  description of the tool now say so.
+- **After a folder is made through Microsoft Graph** the reply says that a move into it can be asked for at once.
+- **A picture inside the text of a draft on Exchange** is held against its own size, as the files are, and the reply gives its own size.
+- **A move into a folder Mail lists late** (after a wait, or while the window was open): when what is left of the request is too
+  little for the move, Claude goes on with a token, without a new window, instead of starting a move that cannot end in time.
+
+Not seen on real mail yet.
+
+## New in 1.5.2-rc.1
+
+A test build, not for daily use. A folder Mail Files has just made on an Exchange account is used at once, before Mail lists it.
+
+- **A folder inside a new folder:** a folder Mail Files made through Microsoft Graph in the last 30 minutes can be the place of new
+  ones at once. Mail Files keeps a short record of the folders it made (account, place, the identifier the server gave) in its own
+  data folder, and asks the server for the folder by that identifier first: it must still have its name and its place, or nothing is
+  made. In one request too: "Outer" and "Outer/Inner", the outer one first.
+- **A move into a new folder:** the preview comes at once and says that Mail does not list the folder yet. After your click in the
+  window on the Mac, Mail Files waits for Mail to list it, looking every few seconds within the time of the request, and then moves the
+  messages through Mail as before, each one seen in its new place. If Mail has not listed it by then, nothing is moved yet and Claude
+  goes on with a token, without a new window. Nothing is moved through Graph.
+- **Several folders are made in alphabetical order,** capitals aside, each before the folders inside it, whatever the order they were
+  named in, on every kind of account. The preview lists them in that order.
+- **The size of a file taken out of a draft on Exchange** is the size of the file itself, read from the draft as the server holds it,
+  not the larger figure the server gives.
+- **A false "TWO DRAFTS ARE THERE NOW" on Exchange is mended** (a fault of 1.5.1): when a draft that Mail had saved anew itself was
+  changed, the new version was refused at its read-back although nothing was missing, because a file kept from the old version was
+  held against the server's count for it there, not against its own size. Now its own size is the measure, with the same margin as
+  for a new draft.
+- **A new version that does not come back as it should** is moved by Mail Files itself to Deleted Items (on Google to the Trash),
+  where it can be taken back, so that one draft is left, as it was. The preview says so beforehand, and the reply begins
+  "THE CHANGE WAS NOT MADE". This holds for the whole change, also when the new version was placed in an earlier request of it.
+  Both drafts stay, as in 1.5.1, when the old one has changed meanwhile, when the move does not work, and on iCloud, whose server
+  cannot move a message in one step.
+
+Not seen on real mail yet.
+
+## New in 1.5.1
+
+It is 1.5.1-rc.1 after its trials on real mail, unchanged but for the version. It mends a fault of 1.5.0 on Exchange: a change of
+the text alone of a draft was made in place on the server, and Mail did not show it.
+
+- **A change on Exchange is a new version, as on iCloud and Google:** after your click in the window on the Mac, a new version is
+  placed in Drafts and read back, and only then is the old one moved to Deleted Items, where you can take it back. Nothing is
+  changed in the old one and nothing is erased.
+- **After every change, on every account,** the first lines of the reply say whether Mail shows the new version yet and whether it
+  still lists the old one.
+
+What the trials showed, all with made-up letters on one Mac: on Exchange the text alone, the subject with recipients and a file of
+3 MB, the text of a reply with its quote, and a draft made by hand in Mail, each shown by Mail at once or within seconds, and the
+one sent arrived with the new text; on iCloud the new text within seconds; on Google only after Mailbox > Synchronize, with both
+warnings given until then; a draft edited in Outlook on the web after the preview caught, with nothing changed.
+**Not seen:** a reply in its thread in Outlook and Gmail after sending; 1.5.1 on a second Mac.
+
+## New in 1.5.1-rc.1
+
+A test build, not for daily use. It mends a fault of 1.5.0 on Exchange: a change of the text alone of a draft was made in place
+on the server, and Mail did not show it, also not after Synchronize and not after Mail was opened again.
+
+- **A change on Exchange is a new version, as on iCloud and Google.** The window on the Mac comes first, every time. Then the
+  old version is read whole, a new version is placed in Drafts with the two marks of a draft and read back, the old one is
+  looked at once more, and only then is it moved to Deleted Items, where you can take it back. The old one is only moved,
+  never erased, and nothing is changed in it. A file you take out stays in the old version.
+- **After every change, on every account,** Mail Files looks at Mail's own copy. The first lines of the reply say whether Mail
+  shows the new version yet and whether it still lists the old one: send the draft from Mail only once Mail shows the new
+  version, and never the old one.
+- A draft whose files come to more than 25 MB is not changed on Exchange: make it again, and move the old one to the Trash.
+- When anything goes wrong between the steps, the old one stays where it is and the reply names both drafts.
+- Nothing on Exchange is changed in place any more, and no file is taken out of a draft there. A check refuses code that would.
+
+## New in 1.5.0
+
+It is 1.5.0-rc.2 after its trials on real mail, with one wording. Against 1.4.0, all of 1.5.0 is set out under 1.5.0-rc.1 and
+rc.2 below. The main things:
+
+- **Changing a draft** that is there already, instead of making a second one beside it: its subject, its text, its recipients,
+  its files. On Exchange in place, after a preview and your yes in the chat; on iCloud and Google as a new version, after your
+  click in the window on the Mac, the old one going to the Trash. Nothing is ever sent, and no message is ever erased.
+- **Larger files in a draft on Exchange,** sent in pieces to `outlook.office365.com`, a fifth host, for that and nothing else.
+- **Other drafts of the same letter** are named with their kind, and Claude asks you whether both are meant.
+
+Changed since rc.2:
+
+- **One wording:** a draft that was open in Mail "may have been saved anew, with a new number: search for it again". Mail was
+  seen to save it anew when its window was opened, not only when it was closed.
+
+What the trials showed, all with made-up letters on one Mac: drafts with files of about 3 MB to 20 MB in all placed on Exchange,
+the files on the server byte for byte, sent from Mail by hand and arrived; an edit made in Outlook on the web after the preview
+caught at your yes, with nothing changed; a draft open in Mail refused; a reply and a forward of one letter, each named by its
+kind. In rc.1's trials, drafts were changed on iCloud, Google and Exchange.
+**Not seen:** the server's own refusal of a change made in the second between Mail Files's last look and its write; a reply to all
+with others in copy; a draft at Google in "All Mail" only; 1.5.0 on a second Mac.
+
+## New in 1.5.0-rc.2
+
+A test build, after the first trials on real mail. Not for installing until it has been checked.
+
+- **Larger files in a draft on Exchange go to `outlook.office365.com`,** where Microsoft gave its upload session in the trial,
+  in the place of `outlook.office.com`. Still five hosts, and every rule for the fifth one is the same.
+- **Other drafts of the same conversation or subject** are named with their kind (a reply, a forward or new), and Claude asks
+  you whether both are meant: a reply and a forward of one message are two letters.
+- **A draft without a subject** is refused while Mail shows any window other than its main windows, since its window cannot be
+  told by its title.
+- **A file left out of a draft on Exchange** is said in the first line of the reply.
+- **An address given again without its name** keeps the name the draft has for it.
+- **Clearer words:** that Mail saves a draft anew, with a new number, when its window is closed; to send a draft changed on
+  Exchange only once Mail shows the whole change; that a draft just made at Google may be in "All Mail" only for a while; what
+  stays of a new draft on Exchange; what Mail Files deletes for good; the permission for changing a draft. The status names no
+  mailbox of an account that may have been removed from Mail until the self-check with Mail has asked.
+
+**Not seen yet on real mail:** the upload of a larger file in pieces, and everything new in this build.
+
+## New in 1.5.0-rc.1
+
+A test build. Not for installing until it has been checked.
+
+- **A draft that is there already is changed, not made a second time.** A new tool, `mail_change_draft` (twenty-five tools in
+  all), changes the subject, your text, the recipients or the files of a draft on an iCloud, Google or Exchange account whose
+  credential is set. A preview first, then your yes. On Exchange it stays the same message, and the server is told
+  which version was read, so that a draft changed elsewhere in the meantime is left alone. On iCloud and Google a new version is placed and
+  read back before the old one goes to the Trash. Nothing is erased but a file you take out of a draft on Exchange, after your click.
+- **Another draft of the same letter is named** in the first lines of the reply, whenever a draft is made or changed.
+- **Larger files in a draft on Exchange,** up to what Microsoft takes; before, about 2 MB together. For this Mail Files
+  connects to a fifth host, `outlook.office365.com`, and to it for nothing else.
+- **Five small things:** a folder left in Mail's index after it was deleted is called a left-over and no longer stands in
+  the way of a new one of that name (with the Microsoft sign-in); the self-check signs in after Mail has told the kind of each account,
+  and names every account it leaves out with the reason; a sender's name Mail did not give is no longer called "none"; and the
+  sentence when Mail is closed says which things do not need Mail.
+- **The self-check** says for iCloud and Google whether a draft can be changed there: which folder is the Trash, and whether
+  the server moves a message in one step.
+
+**Not seen yet:** all of it on real mail. It was tried on made-up mail and stand-in servers only: whether Exchange keeps the
+marks of a draft when it is changed, and how the real upload answers, is shown by the first trials.
+
+## New in 1.4.0
+
+It is 1.4.0-rc.5 after its trials on real mail, with one change and two wordings. Against 1.3.1, all of 1.4.0 is set out under
+1.4.0-rc.1 to rc.5 below. The main things:
+
+- **Drafts on the server.** With an app password for iCloud or Google, or a Microsoft sign-in for Exchange, a new draft, a reply
+  or a forward is placed straight into the account's Drafts folder as ordinary text, not in Mail's "quoted" form. Nothing is
+  ever sent. The credentials are kept in the Mac's Keychain only.
+- **Folders on Exchange** are made, renamed and deleted when empty through Microsoft Graph, once you are signed in.
+- **The network:** four hosts for that and nothing else. Without a credential, drafts and folders go through Mail, as in 1.3.1.
+
+Changed since rc.5:
+
+- **The sender's name** of a draft on the server is the full name set in Mail for the account. Before, it was taken from older
+  sent mail, which could carry a name you no longer use. The self-check with Mail asks Mail for it; the status shows it and says
+  where it is set.
+- **Two wordings:** the reply says "the folder "Drafts" that Mail lists as this account's Drafts" where the server marks none,
+  and one quiet line says what becomes of a draft when it is sent.
+
+What the trials showed, all with made-up letters and mailboxes on one Mac: drafts placed on iCloud, Google and Exchange, sent
+from Mail by hand, and gone from Drafts; an empty mailbox made and deleted through Mail on iCloud and on Google. On Google the
+new mailbox showed in Mail's index only after Mail had been quit and opened again, as before.
+**Not seen:** the change of the sender's name on real mail; with 1.4.0, a folder on Exchange made or deleted through Mail's own
+window, without a Microsoft sign-in; 1.4.0 on a second Mac.
+
+## New in 1.4.0-rc.5
+
+A test build. Not for installing until it has been checked. It puts right what the trials of rc.4 on real mail found.
+
+- **At iCloud the Drafts folder is found.** iCloud accepted the password, but its list of folders did not say which one is
+  for drafts, so nothing was kept. Mail Files now asks the server for these marks where it offers them, and otherwise takes the
+  "Drafts" mailbox Mail itself has for the account. The reply, the access log and the self-check say so.
+- **The password is asked for again only when it was refused** or not in the right form. Anything else that fails ends the request
+  with one window, and the reply says whether the password was accepted. A reason that comes back is named once.
+- **A draft on Exchange that the server does not hold as a draft** is called out at the top of the reply.
+- **A reply or a forward on Exchange** no longer looks for its original on the server first. The draft is written from the message
+  on this Mac, so that look could only refuse.
+
+## New in 1.4.0-rc.4
+
+A test build. Not for installing until it has been checked. It puts right what the trials of rc.3 on real mail found.
+
+- **Drafts on the server carry the two marks Mail puts on its own drafts,** so that Mail takes them away once they are sent.
+  Whether that is enough is shown by the first trials. The reply says to look in Drafts after sending.
+- **On Exchange every draft is written by Mail Files itself,** as on iCloud and Google, and placed whole: a new one, a
+  reply, a reply to all and a forward alike. It carries its sender, which was missing before. All files of one draft together
+  may now be about 2 MB (before: 3 MB each).
+- **The reply names the sender** the server holds ("From: ..."), and says at its top when it is not the account's own address.
+- **A reply finds its own original on Exchange:** the one in the folder where Mail shows it. If it is not there, or is
+  there more than once, nothing is placed and the reply says how many were found and where.
+- **The reply of a reply says where its recipients come from:** "from the original, 2 there; added, 1 there".
+- **A subject with "RE:", "FW:" or "Fwd:" at its beginning is found.** Mail keeps these apart, so such a search found nothing.
+- **At iCloud** Mail Files signs in with the part of your address before the "@" first, then with the full address.
+- **"Cancel" in a window is a "no"**, and is no longer reported as "not answered". A refused sign-in is named in the reply
+  also when the next window is then cancelled, and each refused try has its line in the access log.
+- **The status** names the four hosts in its last line and says which have been used, and names a folder that Mail Files
+  deleted on Exchange as that, with its date. A folder just made there "shows in Mail after its next look at the server".
+- **A folder deleted on Exchange** "did not go to Deleted Items; do not count on getting it back".
+- **Send Later:** no message in it is marked or flagged, or used as the original of a draft made by Mail (with the account's
+  credential set it may be), and no mailbox is given that name at the top level of an account.
+- **Nothing is saved into the working folders of the connectors** (TresoritConnector, MacFilesConnector, MailFilesConnector,
+  LedgerFilesConnector and RustDataSearch in your home folder).
+
+## New in 1.4.0-rc.3
+
+A test build. Not for installing until it has been checked. It puts right what the check of rc.2 found.
+
+- **The quote of an original with very many pictures is made quickly.** Text built to slow it down, with "<img" repeated
+  many thousands of times, could still hold the connector for more than a minute. It now takes well under a second.
+- **An original with the Turkish capital letter İ is quoted as it is.** In rc.2 the formatted quote of such a message
+  could come out garbled, with pieces of hidden code in it.
+- **On Exchange, the place above the quote** into which your text goes is found by a plain search, as fast for text built to
+  slow it down.
+- **Messages scheduled with Send Later are left alone.** Mail Files moves nothing out of that mailbox, into it or from it to
+  the Trash, makes nothing inside it, and never renames or deletes it. To cancel or change a scheduled message, open
+  Send Later in Mail and do it there by hand. They can be read: searches leave them out, as they leave out Drafts, unless
+  the mailbox "Send Later" is named, and mark them "scheduled". The list of accounts and the status show the mailbox, with
+  its count, as "Send Later (scheduled; left alone)".
+
+## New in 1.4.0-rc.2
+
+A test build. Not for installing until it has been checked. It puts right what the check of rc.1 found.
+
+- **A draft placed on the server is never called "NOT placed".** If a step after the server has taken the draft fails
+  (reading it back, or on Exchange putting the text or a file into it), the reply says that a draft WAS placed, that it
+  has NOT been sent, and to look at it in Mail and delete it by hand if it is not as wanted. When the line breaks before
+  the server has answered, the reply says that whether a draft was placed is not known, and to look in Drafts before
+  asking again, so that there are not two.
+- **The quote of a long formatted original is made quickly.** The way the formatted text of the original is made ready
+  for the quote takes time in proportion to its size, also for text built to slow it down. An original whose formatted
+  part is larger than 2 MB is quoted from its plain text, and the reply says so.
+- **Renaming and deleting a folder through Graph** first check that the folder the server has under that identifier
+  has the name and the place that Mail shows. If not, nothing is changed and the reply says why.
+- **A draft larger than 20 MB is not handed to iCloud or Google by IMAP.** Nothing is placed or sent, and the reply says
+  how to go on (leave out a file, attach it by hand, or forget the credential to go by Mail).
+- **The Keychain keeps the old credential** when writing a new one fails, and says so.
+- **A reply to all on iCloud** leaves out every address of the account (the same name at icloud.com, me.com and mac.com,
+  and the addresses Mail gives for it), as Mail's own reply to all does, and the reply names them.
+- **When Microsoft refuses the access token** Mail Files gets a new one once and tries again; if that is refused too,
+  the reply says to sign in again.
+- **The window for an app password and the window to forget a credential** carry the line on "Claude Helper (Plugin)"
+  while it is switched on, as every other window of Mail Files does.
+- **Smaller things:** a forward without text of its own begins with the forwarded message, with no empty lines above it;
+  reading a large draft back from the server no longer slows down as it grows.
+
+## New in 1.4.0-rc.1
+
+A test build. Not for installing until it has been checked.
+
+- **Drafts on the server.** For an iCloud, Google or Exchange account whose credential is set, a draft is placed
+  straight into the account's Drafts folder on the server, written by Mail Files as ordinary text: no "quoted" form, no
+  empty first line (finding 15 does not arise there). iCloud and Google by IMAP with an app password, Exchange through
+  Microsoft Graph after the Microsoft sign-in. Nothing is ever sent: no SMTP, no Graph `/send`, never `Mail.Send`.
+  What the server holds is read back and the reply says so. Mail shows the draft after its next look at the server.
+- **Two new tools,** `mail_set_credential` and `mail_forget_credential` (twenty-four tools in all): the password is typed
+  into Mail Files' own window on the Mac, or the Microsoft sign-in is done in the browser; it is kept only in the Mac's
+  Keychain. See "Credentials" above.
+- **Folders on Exchange through Graph** when the account is signed in: made, renamed, and deleted when empty, without
+  Mail's windows and without the switch "Claude Helper (Plugin)". Graph's delete is the plain one: Exchange may keep the
+  folder as recoverable for a time; the trials show where it goes.
+- **Four hosts and nothing else,** through one part of the connector, each connection in the access log.
+- **The self-check** signs in once to each account with a credential and reads the name of its Drafts folder, writing
+  nothing.
+- **Smaller things:** the catch-up of messages not on this Mac waits while a window of Mail Files is open, and stops after
+  20 messages in a row that Mail keeps under other numbers; a long series of new mailboxes on iCloud and Google stops in
+  time and goes on with a token; the list of accounts marks removed accounts and leftover mailboxes; two replies say
+  when Mail Files had opened Mail's main window, and when the request's time ran low.
+- **Without a credential, everything works as in 1.3.0.**
 
 ## New in 1.3.1
 

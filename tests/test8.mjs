@@ -116,7 +116,7 @@ console.log('C. The list of mailboxes: written at the start, at every pass, and 
 
 console.log('D. Mail changes its index: a message gone, a mailbox renamed, a number given to another message, a rebuild');
 {
-  s = await start(made, FAST);
+  s = await start(made, { ...FAST, MAILFILES_NO_INDEX: 'none' }); // (1.5.3: an empty setting goes on with the list as it was noted)
   ok(await ready(s), 'back to the whole store');
   // A message gone from Mail's index.
   { const db = mailDb(made); db.prepare('UPDATE messages SET deleted = 1 WHERE ROWID = 2000').run(); db.close(); }
@@ -147,8 +147,13 @@ console.log('D. Mail changes its index: a message gone, a mailbox renamed, a num
   ok(await until(async () => await words(s, 'NOIDWORD') === '7003' && look(made, 'SELECT message_id FROM handover_messages WHERE id = 7003')[0]?.message_id === ''), "a message without a Message-ID: read, with '' in its row");
   const reads = async () => { const t = await logText(s.call); return readLog(t) ? t : ''; };
   const count = async () => (await reads()).split('\n').filter((l) => /\| INDEX +\| +\| [1-9]\d* message\(s\) read/.test(l)).length;
-  const r0 = await count(); await sleep(1500);
-  ok(r0 > 0 && await count() === r0, '... and it is not read again at every pass');
+  // (1.4.0-rc.2, round-up item 21) The line of the very pass that read 7003 is written when that pass ends, which under
+  // load can come after the first count: the count is taken only once it has stayed the same over a pass, and the
+  // stamp and state of 7003 in docs must also stay the same, so that a real reading again is still caught.
+  const docOf = () => JSON.stringify(look(made, 'SELECT stamp, state FROM docs WHERE id = 7003')[0]);
+  let r0 = await count(); for (let k = 0; k < 20; k++) { await sleep(1000); const r1 = await count(); if (r1 === r0) break; r0 = r1; }
+  const d0 = docOf(); await sleep(3000);
+  ok(r0 > 0 && await count() === r0 && docOf() === d0 && d0 !== undefined, '... and it is not read again at every pass (no line of reading, and its stamp and state in docs the same, over several passes)');
   // Mail builds its index again: new numbers for every message and every mailbox.
   const oldIds = ids(made, 'docs');
   { const d = mailDb(made);

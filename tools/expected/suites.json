@@ -13,18 +13,24 @@
   "test7",
   "test8",
   "test9",
-  "test10"
+  "test10",
+  "test11",
+  "test12",
+  "test13"
  ],
  "suites": {
-  "test1": 134,
-  "test2": 263,
+  "test1": 136,
+  "test2": 272,
   "test3": 67,
-  "test4": 359,
+  "test4": 400,
   "test5": 19,
   "test6": 71,
   "test7": 43,
   "test8": 53,
-  "test9": 37,
-  "test10": 68
+  "test9": 39,
+  "test10": 70,
+  "test11": 198,
+  "test12": 210,
+  "test13": 76
  }
 }

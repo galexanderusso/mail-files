@@ -24,6 +24,10 @@ import { Pdf } from './lib/pdf.js';
 import { markerFile, preflightMark, writeMark, clearMark } from './lib/mark.js';
 import { closeAll, openToOthers } from './lib/private.js';
 import { UserError } from './lib/errors.js';
+import { draftRoute } from './core/serverdraft.js';
+import { settingsBack } from './core/settingsback.js';
+import { imapSession } from './lib/imap.js';
+import * as graph from './lib/graph.js';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const stampNow = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -55,7 +59,7 @@ export function pdfTextOf(buf) {
 }
 
 // The scripts this version has: for Mail, and (beginning with "ui-") for System Events about Mail's windows.
-const SCRIPTS_MEANT = ['accounts', 'check-message', 'draft-new', 'draft-reply', 'empty-state', 'fetch-message', 'inside-listed', 'mailbox-listed', 'make-inside', 'make-mailbox', 'move', 'open-viewer', 'probe', 'rename-mailbox', 'rules-naming', 'select-mailbox', 'set-status', 'ui-click-delete', 'ui-click-new', 'ui-click-popup', 'ui-click-popup-number', 'ui-close-popup', 'ui-delete-windows', 'ui-find-question', 'ui-find-window', 'ui-location', 'ui-location-items', 'ui-popup-state', 'ui-press', 'ui-press-delete', 'ui-question-texts', 'ui-set-name', 'ui-switch', 'ui-window-texts', 'ui-windows', 'visible-windows'];
+const SCRIPTS_MEANT = ['accounts', 'check-message', 'draft-new', 'draft-reply', 'draft-windows', 'empty-state', 'fetch-message', 'inside-listed', 'mailbox-listed', 'make-inside', 'make-mailbox', 'move', 'open-viewer', 'probe', 'rename-mailbox', 'rules-naming', 'select-mailbox', 'set-status', 'ui-click-delete', 'ui-click-new', 'ui-click-popup', 'ui-click-popup-number', 'ui-close-popup', 'ui-delete-windows', 'ui-find-question', 'ui-find-window', 'ui-location', 'ui-location-items', 'ui-popup-state', 'ui-press', 'ui-press-delete', 'ui-question-texts', 'ui-set-name', 'ui-switch', 'ui-window-texts', 'ui-windows', 'visible-windows'];
 
 // A stand-in for the Mail application, for the made-up store: it notes what Mail would be asked and changes nothing.
 function makeRecorder() {
@@ -76,7 +80,7 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
   const started = Date.now();
   const results = []; const info = [];
   const shut = (ctx.places && ctx.places.closed) || [];
-  info.push(shut.length ? `Folders of Tresorit closed to Mail Files (from the settings): ${shut.join('; ')}.` : 'Folders of Tresorit closed to Mail Files: NONE. The setting "Folders in Tresorit closed to Mail Files" is empty, so no folder of Tresorit is closed.');
+  const given = ctx.settings; info.push(given && given.unsure.closed ? 'Folders of Tresorit closed to Mail Files: NOT KNOWN (see the first lines of this report).' : shut.length ? `Folders of Tresorit closed to Mail Files (${given && given.back.closed ? 'as noted before; the setting has come back empty' : 'from the settings'}): ${shut.join('; ')}.` : 'Folders of Tresorit closed to Mail Files: NONE. The setting "Folders in Tresorit closed to Mail Files" ' + (given && given.says.closed === 'none' ? 'says "none"' : 'is empty') + ', so no folder of Tresorit is closed.');
   const add = (critical, label, pass, detail = '') => results.push({ critical, label, pass: Boolean(pass), detail: String(detail || '').replace(/\s+/g, ' ').slice(0, 300) });
   const attempt = async (critical, label, fn) => { try { const r = await fn(); if (Array.isArray(r)) add(critical, label, r[0], r[1]); else add(critical, label, r); } catch (e) { add(critical, label, false, `stopped with: ${e.message}`); } };
   const sandbox = path.join(ctx.dataDir, 'preflight', `${stampNow()}-${process.pid}`);
@@ -136,6 +140,7 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
     });
     const pass = await indexPass(s);
     await attempt(true, 'search index: every message that is on the Mac is read into it', () => { const want = made.facts.messages.filter((m) => !m.box.startsWith('C/') && !m.noFile && m.id !== 604).length; return [pass && pass.read === want && pass.absent === 1 && pass.failed === 0, pass ? `${pass.read} read, ${pass.absent} not on this Mac, ${pass.failed} failed; expected ${want}` : 'the pass did not run']; });
+    await attempt(true, "Mail Files' own list of files: every message is in it, and a search by attachment goes by it", async () => { const o = s.index.ownStats(); const t = await call('mail_search', { has_attachment: true, limit: 200 }); const n = numbers(t).length; return [pass && o.looked === pass.total && o.failed === 0 && n === 9 && !/NOTE: Mail Files' own list/.test(t) && !/keeps no list/.test(t), `${o.looked} of ${pass ? pass.total : '?'} looked at, ${o.failed} failed, ${n} found with an attachment`]; });
     await attempt(true, 'search index: words inside messages are found, in several languages', async () => {
       const r = []; for (const [text, id] of [['HERON-DELTA', 15021], ['cláusula rescisão', 301], ['clausula RESCISAO', 301], ['見積書を添付いたします', 302], ['договор', 303], ['"second look"', 102], ['osprey*', 203]]) r.push(numbers(await call('mail_search', { text })).includes(id));
       return [r.every(Boolean), r.map((x) => (x ? 'y' : 'n')).join('')];
@@ -269,7 +274,7 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
     const rec = s.mail; const A = made.facts.accounts.A; const Bacc = made.facts.accounts.B;
     const scripts = () => rec.calls.map((c) => c.script).join(',');
     const reset = () => { rec.calls.length = 0; rec.state.failAt = 0; rec.state.running = true; windowAnswer = 'yes'; windowShown.length = 0; };
-    await attempt(true, 'Mail: the scripts are the thirty-six this version should have, none of them holds a request to send, and none types', () => {
+    await attempt(true, 'Mail: the scripts are the thirty-seven this version should have, none of them holds a request to send, and none types', () => {
       const names = fs.readdirSync(SCRIPT_FOLDER).sort(); const bad = names.filter((n) => /\bsend\b|\bkeystroke\b|\bkey code\b/i.test(fs.readFileSync(path.join(SCRIPT_FOLDER, n), 'utf8')));
       return [names.join() === SCRIPTS_MEANT.map((n) => `${n}.applescript`).sort().join() && !bad.length, bad.length ? `holds "send" or types: ${bad.join(', ')}` : names.join(', ')];
     });
@@ -345,7 +350,7 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
     await attempt(true, 'when Mail is not open, drafts and changes are refused and Mail is not started', async () => {
       reset(); rec.state.running = false; const tk = (/confirm_token "([0-9a-f]+)"/.exec(await call('mail_delete_messages', { ids: [302] })) || [])[1];
       const r = [await call('mail_create_draft', { kind: 'reply', message: 101, body: 'x' }), await call('mail_set_status', { ids: [101], flagged: true }), await call('mail_delete_messages', { ids: [302], confirm_token: tk })];
-      return [r.every((t) => /^Error: Mail is not open\./.test(t)) && rec.calls.length === 0 && windowShown.length === 0, `${rec.calls.length} request(s), ${windowShown.length} window(s)`];
+      return [r.every((t) => /^Error: Mail is not open, and this goes through Mail/.test(t)) && rec.calls.length === 0 && windowShown.length === 0, `${rec.calls.length} request(s), ${windowShown.length} window(s)`];
     });
     await attempt(true, 'drafts and changes are offered only for accounts in which Mail was seen to know the messages', async () => { reset(); s.actingOverride = { accounts: [A] }; const t = await call('mail_set_status', { ids: [201], read: true }); const u = await call('mail_set_status', { ids: [702], read: true }); s.actingOverride = { accounts: [A, Bacc] }; return [/not available for the account "Personal"/.test(t) && /switched off in Mail/.test(u) && rec.calls.length === 0, t]; });
     await attempt(true, 'log: drafts, marks, moves, deletes, previews and refusals are all in the access log', async () => { const log = await call('mail_access_log', { lines: 200 }); return [/DRAFT {3} \| Orçamento: próxima reunião \| new draft on Alder Works, to marta@lindqvist-law\.example.*left in Drafts, not sent/.test(log) && /MARK {4} \| #101 Draft settlement terms \| marked as read/.test(log) && /PREVIEW {1} \| move #101 #1204 \| to Alder Works\/Archive/.test(log) && /MOVE {4} \| #1204 Re: Draft settlement terms \| Alder Works\/INBOX -> Alder Works\/Archive; approved in the window on the Mac/.test(log) && /DELETE {2} \| #201 Engagement letter \| Personal\/INBOX -> Personal\/Deleted Items \(the Trash\)/.test(log) && /REFUSED +\| mail_delete_messages \| 1 message is already in the Trash \(#601\)/.test(log) && !/Please see attached|Thank you, Marta/.test(log), '']; });
@@ -409,12 +414,13 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
     if (reachable && realOk) {
       await attempt(true, 'Mail and the connector agree on which accounts are switched on', async () => {
         const lines = await ctx.mail.request('accounts', [], { seconds: 15 });
-        const theirs = new Map(lines.filter(Boolean).map((l) => { const [id, name, enabled, addrs, type] = l.split('\t'); return [String(id).toUpperCase(), { name, enabled: enabled === 'true', type: String(type || '').trim(), addrs: String(addrs || '').split(',').map((x) => fold(x).trim()).filter(Boolean) }]; }));
+        const theirs = new Map(lines.filter(Boolean).map((l) => { const [id, name, enabled, addrs, type, given, ...full] = l.split('\t'); return [String(id).toUpperCase(), { name, enabled: enabled === 'true', type: String(type || '').trim(), fullName: full.join(' ').trim(), nameGiven: given === 'given', addrs: String(addrs || '').split(',').map((x) => fold(x).trim()).filter(Boolean) }]; }));
         // Mail's answer is kept with the mark in every case: which accounts are switched on (used only where the
         // Mac's list does not say), Mail's own account type of each, from which the connector tells the kind of each
         // account (rc.11), and (1.1.2) the addresses of each, by which an account removed from Mail is told from one
-        // that Mail keeps under another identifier.
-        said = { when: new Date().toISOString(), accounts: Object.fromEntries([...theirs].map(([id, t]) => [id, t.enabled])), types: Object.fromEntries([...theirs].map(([id, t]) => [id, t.type])), names: Object.fromEntries([...theirs].map(([id, t]) => [id, String(t.name || '')])), addresses: Object.fromEntries([...theirs].map(([id, t]) => [id, t.addrs])) };
+        // that Mail keeps under another identifier; (1.4.0) and the full name set in Mail for each, the sender's name on a draft,
+        // (1.5.0) with the accounts for which Mail did not give it.
+        said = { when: new Date().toISOString(), accounts: Object.fromEntries([...theirs].map(([id, t]) => [id, t.enabled])), types: Object.fromEntries([...theirs].map(([id, t]) => [id, t.type])), names: Object.fromEntries([...theirs].map(([id, t]) => [id, String(t.name || '')])), addresses: Object.fromEntries([...theirs].map(([id, t]) => [id, t.addrs])), fullNames: Object.fromEntries([...theirs].filter(([, t]) => t.nameGiven).map(([id, t]) => [id, t.fullName])), namesNotGiven: [...theirs].filter(([, t]) => !t.nameGiven).map(([id]) => id) };
         const wrong = []; const taken = [];
         const inStore = new Set(ctx.store.mailboxes().accounts.map((x) => String(x.id).toUpperCase()));
         for (const a of ctx.store.mailboxes().accounts.filter((x) => !x.local)) {
@@ -533,12 +539,51 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
     }
   }
 
+  const mailTo = results.length; // (the checks from here on ask no question of Mail and decide nothing about it)
+
+  // ---- E. The servers (1.4.0): for each iCloud, Google or Exchange account with its credential, one sign-in and the
+  // name of its Drafts folder, reading only. Nothing is written there. An account without a credential is not contacted.
+  // These checks decide nothing: a failure is named, and drafts of that account go on by Mail's scripting until it is put right.
+  // (1.5.0, point 1 of the list) After Mail has been asked, since it is Mail that tells which account is iCloud and which is
+  // Google. Right after an install or an update of macOS those two were passed over without a word; now every account
+  // that is left out has its line, with the reason.
+  {
+    let accs = []; // (no store that can be read: nothing to sign in for; the checks above say why)
+    try { accs = ctx.store.mailboxes().accounts.filter((a) => !a.local && !a.removed && !a.off); } catch { accs = []; }
+    for (const acc of accs) {
+      if (!['icloud', 'google', 'exchange'].includes(acc.kind)) {
+        info.push(`${acc.name}: no sign-in tried, because ${acc.kind === 'unknown' ? `its kind is not known yet${withMail ? ': Mail did not tell it' : '. The self-check with Mail (with_mail set to true, while Mail is open) asks Mail for it and then signs in'}` : `Mail Files signs in to iCloud, Google and Exchange accounts only; this one is ${acc.kindLabel}`}`);
+        continue;
+      }
+      let route; try { route = await draftRoute(ctx, acc); } catch { route = { way: 'mail', why: 'the Keychain could not be read' }; }
+      const deadline = Date.now() + 20_000;
+      if (route.way === 'imap') {
+        await attempt(false, `${acc.name}: the app password kept for it signs in at ${route.host}, and its Drafts folder is found`, async () => {
+          const ofTrash = acc.mailboxes.filter((b) => b.kind === 'trash' && b.listed !== false).map((b) => b.path);
+          // (1.5.0) And what changing a draft needs: the Trash folder, and whether the server moves a message in one step.
+          const [name, said, trash, moves] = await imapSession(route.host, { user: route.login, pass: route.pass, deadline, what: 'self-check' }, async (s) => [await s.drafts(route.ofMail), s.draftsSaid, await s.trash(ofTrash).then((t) => t.said || `"${t.name}"`, () => ''), await s.offers('MOVE')]);
+          info.push(`${acc.name}: signed in at ${route.host} by IMAP as ${route.login}; its Drafts folder is ${said || `"${name}"`} (nothing written)`);
+          info.push(`${acc.name}: for changing a draft: ${trash ? `its Trash is ${trash}` : 'NO Trash folder could be told, so drafts of this account cannot be changed'}; the server ${moves ? 'moves the old version there in one step' : 'does not offer to move a message in one step, so the old version goes there through Mail, which has to be open'}`);
+          return true;
+        });
+      } else if (route.way === 'graph') {
+        await attempt(false, `${acc.name}: the Microsoft sign-in kept for it works, and Graph finds its Drafts folder`, async () => {
+          const who = await graph.me(route.user, { deadline });
+          const same = [who.mail, who.upn].map((x) => x.toLowerCase()).includes(route.user);
+          const d = await graph.folder(route.user, 'drafts', { deadline });
+          info.push(`${acc.name}: signed in to Microsoft as ${who.mail || who.upn}; Graph finds its Drafts folder "${d && d.displayName}" (nothing written)`);
+          return [same, same ? '' : `the sign-in is for ${who.mail || who.upn}, not ${route.user}`];
+        });
+      } else info.push(`${acc.name}: no sign-in tried, because ${route.why}; its drafts go by Mail's scripting`);
+    }
+  }
+
   info.push(showInUse(ctx));
 
   // ---- The verdict -----------------------------------------------------------------------------------------------
   try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left for the next start */ }
   const failed = results.filter((r) => !r.pass);
-  const mailFailed = results.slice(mailFrom).filter((r) => !r.pass);
+  const mailFailed = results.slice(mailFrom, mailTo).filter((r) => !r.pass);
   const critical = results.slice(0, mailFrom).filter((r) => !r.pass && r.critical);
   const passed = !critical.length; // the reading half; the part that asks Mail decides only on drafts and changes
   if (mailFailed.length) acting = null;
@@ -547,9 +592,10 @@ export async function runPreflight(ctx, parts, { expectedTools, withMail = false
   const kept = passed && !mailPart && earlier && earlier.acting ? earlier.acting : null;
   if (!passed) acting = null;
   const lines = [
+    ...settingsBack(ctx), // (1.5.3, point 5) said first: settings that came back empty
     `Mail Files connector ${ctx.version}: check on this computer (${os.hostname()}, ${process.platform} ${process.arch}, system ${os.release()}, Node ${process.versions.node})`,
     `RESULT: ${!passed ? 'NOT PASSED' : mailPart && !acting ? 'PASSED FOR READING, NOT PASSED FOR MAIL' : 'PASSED'}. ${results.length - failed.length} of ${results.length} checks passed${failed.length ? `, ${failed.length} failed` : ''}. Took ${Math.round((Date.now() - started) / 1000)} s.`,
-    passed ? 'The search index is built in the background from now on.' : 'Until every check passes, the search index is not built and drafts and changes stay off. Reading and searching by sender, subject and date go on as far as the store can be read.',
+    passed && ctx.bg.blocked ? `NOTHING NEW IS READ INTO THE SEARCH INDEX: ${ctx.bg.blocked}.` : passed ? 'The search index is built in the background from now on.' : 'Until every check passes, the search index is not built and drafts and changes stay off. Reading and searching by sender, subject and date go on as far as the store can be read.',
     !passed ? '' : acting ? `Drafts and changes are now switched ON for: ${ctx.store.mailboxes().accounts.filter((a) => acting.accounts.includes(a.id)).map((a) => a.name).join(', ')}.` : mailPart ? 'Drafts and changes stay switched OFF: the part of the check that asks Mail did not pass (see below).' : kept ? 'Drafts and changes stay switched on, as the earlier self-check with Mail left them.' : 'Drafts and changes are still switched OFF. To switch them on, run this self-check again with with_mail set to true while Mail is open: it then also asks Mail a few questions (and changes nothing).',
     '', ...results.map((r) => `${r.pass ? 'ok  ' : 'FAIL'}  ${r.label}${r.detail && !r.pass ? `\n        ${r.detail}` : ''}`),
     '', 'What was found on this Mac:', ...(info.length ? info.map((i) => `  ${i}`) : ['  (nothing could be read)']),

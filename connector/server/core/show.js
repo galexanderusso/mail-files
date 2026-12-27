@@ -56,16 +56,20 @@ export function readIds(value, max, what = 'messages') {
 const person = (name, address) => (name && address && name.toLowerCase() !== address.toLowerCase() ? `${name} <${address}>` : address || name || '(unknown)');
 
 // One message in a list: number, date, sender, subject, and a line of particulars.
-export function showMessage(m, { recipients = [], attachmentNames = [], passage = '', inFiles = [], indent = '' } = {}) {
+export function showMessage(m, { recipients = [], files = null, passage = '', inFiles = [], indent = '' } = {}) {
   const to = recipients.filter((r) => r.type === 'to').map((r) => r.name || r.address);
   const cc = recipients.filter((r) => r.type !== 'to').map((r) => r.name || r.address);
   const short = (l) => (l.length > 4 ? `${l.slice(0, 4).join(', ')} and ${l.length - 4} more` : l.join(', '));
-  const marks = [m.isDraft ? 'draft' : m.isSent ? 'sent' : 'received', m.mailboxLabel];
+  const marks = [m.isScheduled ? 'scheduled' : m.isDraft ? 'draft' : m.isSent ? 'sent' : 'received', m.mailboxLabel];
   if (!m.read && !m.isSent) marks.push('unread');
   if (m.flagged) marks.push('flagged');
   if (m.deleted) marks.push('marked as deleted');
-  if (attachmentNames.length) marks.push(`${plural(attachmentNames.length, 'attachment')}: ${attachmentNames.slice(0, 5).join(', ')}${attachmentNames.length > 5 ? ', ...' : ''}`);
-  else if (m.attachments) marks.push(plural(m.attachments, 'attachment'));
+  // (1.5.3, point 1) The files first, the pictures inside the text after them, as a number (core/ownfiles.js, shownFiles).
+  const f = files || { files: [], pictures: 0, matched: [], own: false }; const pictures = f.pictures ? plural(f.pictures, 'picture inside the text', 'pictures inside the text') : '';
+  if (f.files.length) marks.push(`${plural(f.files.length, 'attachment')}: ${f.files.slice(0, 5).join(', ')}${f.files.length > 5 ? ', ...' : ''}${pictures ? ` (and ${pictures})` : ''}`);
+  else if (pictures) marks.push(pictures);
+  else if (!f.own && m.attachments) marks.push(plural(m.attachments, 'attachment'));
+  if (f.matched.length) marks.push(`found by the name ${f.matched.slice(0, 3).map((n) => `"${n}"`).join(', ')}${f.matched.length > 3 ? ', ...' : ''}`);
   const lines = [`${indent}#${m.id}  ${showDate(m.received)}  ${person(m.fromName, m.fromAddress)}`, `${indent}    ${m.subject || '(no subject)'}`];
   if (to.length || cc.length) lines.push(`${indent}    to ${short(to) || '(nobody named)'}${cc.length ? `; cc ${short(cc)}` : ''}`);
   lines.push(`${indent}    ${marks.join(' | ')}`);
@@ -85,7 +89,7 @@ export function showInUse(ctx) {
 }
 
 export function showAttachment(a) {
-  return `part ${a.part}: ${oneLine(a.name)}  (${a.onThisMac ? showSize(a.size) : 'NOT ON THIS MAC'}, ${a.type}${a.inline ? ', shown inside the message' : ''})`;
+  return `part ${a.part}: ${oneLine(a.name)}  (${a.onThisMac ? showSize(a.size) : 'NOT ON THIS MAC'}, ${a.type}${a.inline || a.place === 'picture' ? ', shown inside the message' : ''})`;
 }
 
 // What a request left out because of the settings, said once at the end of a reply.

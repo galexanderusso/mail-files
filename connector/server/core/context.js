@@ -8,23 +8,25 @@ import { MailStore } from '../lib/store.js';
 import { TextIndex } from '../lib/textindex.js';
 import { makeLogger } from '../lib/log.js';
 import { makePlaces } from '../lib/places.js';
+import { closedUnsure, indexUnsure } from '../lib/settings.js';
+import { tresoritUsed, runTool } from './request.js';
 import { UserError } from '../lib/errors.js';
 import { makeMailApp } from '../lib/mailapp.js';
-import { askOnMac, noticeOnMac, windowAvailable, windowIsStandIn, closeWindows } from '../lib/confirm.js';
+import { askOnMac, noticeOnMac, windowAvailable, windowIsStandIn, closeWindows, windowsOpen } from '../lib/confirm.js';
 import { preflightMark } from '../lib/mark.js';
 import { makeMarker } from '../lib/quarantine.js';
 import { makeReader } from '../lib/reader.js';
 
-export function makeContext({ mailFolder, accountsFile, dataDir, home, noIndex = [], includeOff = false, backgroundIndex = true, attachments = true, tresorit = [], tresoritClosed = [], fonts, tag, scratch = false, mail = null, ask = null, notice = null, marker = null }) {
+export function makeContext({ mailFolder, accountsFile, dataDir, home, noIndex = [], includeOff = false, backgroundIndex = true, attachments = true, tresorit = [], tresoritClosed = [], settings = null, fonts, tag, scratch = false, mail = null, ask = null, notice = null, marker = null }) {
   const logger = makeLogger(path.join(dataDir, 'logs'));
   const ctx = {
-    version: VERSION, dataDir, home, fonts, scratch, backgroundIndex, attachments, noIndex,
+    version: VERSION, dataDir, home, fonts, scratch, backgroundIndex, attachments, noIndex, settings,
     store: new MailStore({ mailFolder, accountsFile, dataDir, noIndex, includeOff, tag }),
     index: new TextIndex(path.join(dataDir, 'index')),
-    places: makePlaces({ home, dataDir, mailFolder, tresorit, closed: tresoritClosed }),
+    places: makePlaces({ home, dataDir, mailFolder, tresorit, closed: tresoritClosed, noted: Boolean(settings && settings.back.closed), unsure: closedUnsure(settings), used: tresoritUsed }),
     logger, log: logger.log,
     tools: new Map(), // name -> { cfg, fn }
-    bg: { running: false, last: null, lastError: '', worker: false, pending: 0, startedAt: 0, allowed: scratch, readerProblem: '' },
+    bg: { running: false, last: null, lastError: '', worker: false, pending: 0, startedAt: 0, allowed: scratch, blocked: indexUnsure(settings), readerProblem: '' },
     started: Date.now(),
   };
   // The one door to the Mail application, and the permission window. (The self-check puts stand-ins here for its
@@ -37,6 +39,7 @@ export function makeContext({ mailFolder, accountsFile, dataDir, home, noIndex =
   // window here, shows none.
   ctx.notice = notice || (ask ? () => false : noticeOnMac);
   ctx.closeWindows = closeWindows;
+  ctx.windowsOpen = windowsOpen;
   // What sets, on saved files, the mark of having come from outside (the self-check puts a stand-in here too).
   ctx.marker = marker || makeMarker();
   // What reads the words of attached documents, each in a thread that is stopped from outside when a document
@@ -54,7 +57,7 @@ export function makeContext({ mailFolder, accountsFile, dataDir, home, noIndex =
   ctx.call = async (name, args = {}) => {
     const t = ctx.tools.get(name);
     if (!t) throw new Error(`no tool named ${name}`);
-    try { const out = await t.fn(args); return { text: typeof out === 'string' ? out : out.content.map((c) => c.text || '').join('\n'), isError: false }; } catch (e) {
+    try { const out = await runTool(ctx, t.fn, args); return { text: typeof out === 'string' ? out : out.content.map((c) => c.text || '').join('\n'), isError: false }; } catch (e) {
       const msg = e instanceof UserError ? e.message : `${e.code ? `${e.code}: ` : ''}${e.message || e}`;
       ctx.log(e instanceof UserError ? 'REFUSED' : 'ERROR', name, msg);
       return { text: `Error: ${msg}`, isError: true, fault: !(e instanceof UserError) };

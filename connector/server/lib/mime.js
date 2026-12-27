@@ -162,6 +162,8 @@ function parseHeaderBlock(block) {
   return out;
 }
 
+const ENCODED_WORDS = /=\?[^?*\s]+(?:\*[^?\s]*)?\?[bq]\?[^?\s]*\?=/gi; // (as decodeWords takes them)
+const wordsIn = (s) => (s.match(ENCODED_WORDS) || []).length;
 // "text/plain; charset=utf-8; name*=utf-8''caf%C3%A9.txt" -> { value: 'text/plain', params: { charset, name } }
 export function parseParams(raw) {
   const s = String(raw || '');
@@ -198,15 +200,22 @@ export function parseParams(raw) {
   }
   for (const [name, list] of Object.entries(pieces)) {
     list.sort((a, b) => a.n - b.n);
-    let charset = ''; let bytes = [];
+    let charset = ''; const runs = []; // (pieces of one kind that follow each other are joined first: some programs cut within a percent sign and its two digits)
     list.forEach((p, idx) => {
       let t = p.text;
-      if (p.extended) {
-        if (idx === 0) { const q = t.match(/^([^']*)'[^']*'(.*)$/s); if (q) { charset = q[1]; t = q[2]; } }
-        bytes.push(Buffer.from(t.replace(/%([0-9A-Fa-f]{2})/g, (a, h) => String.fromCharCode(parseInt(h, 16))), 'latin1'));
-      } else bytes.push(Buffer.from(t, 'latin1'));
+      if (p.extended && idx === 0) { const q = t.match(/^([^']*)'[^']*'(.*)$/s); if (q && !q[1].includes('=?')) { charset = q[1]; t = q[2]; } }
+      const last = runs[runs.length - 1]; if (last && last.extended === p.extended) last.text += t; else runs.push({ extended: p.extended, text: t });
     });
-    params[name] = decodeBytes(Buffer.concat(bytes), charset || 'utf-8'); // the plain form wins only when there is no extended one
+    const undone = runs.map((r) => (r.extended ? r.text.replace(/%([0-9A-Fa-f]{2})/g, (a, h) => String.fromCharCode(parseInt(h, 16))) : r.text)).join(''); // (one character per byte)
+    // (1.5.3, point 2) Some programs cut a name into pieces, or write it as "filename*=", and put encoded words ("=?utf-8?B?...?=") in it. When the
+    // pieces hold such words, they are decoded, once the pieces are joined: a word may be cut in the middle.
+    // (1.5.3-rc.2, point 2) Other programs write the words themselves with percent signs and a character set before them, as in
+    // "filename*0*=us-ascii''%3D%3FUTF%2D8%3FQ%3F...": so the percent signs are undone first, whatever character set is stated, and a name that then
+    // holds a whole encoded word is decoded. (Words written plainly, with no character set stated, keep a percent sign of their own.) A name
+    // without such a word stays letter for letter in the character set it states.
+    const plain = charset ? '' : list.map((p) => p.text).join('').replace(/^''/, ''); const n = wordsIn(undone);
+    if (n || wordsIn(plain)) params[name] = decodeWords(wordsIn(plain) >= n ? plain : undone.replace(/^''/, ''));
+    else params[name] = decodeBytes(Buffer.from(undone, 'latin1'), charset || 'utf-8'); // the plain form wins only when there is no extended one
   }
   return { value, params };
 }

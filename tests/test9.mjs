@@ -217,5 +217,38 @@ console.log('F. A message whose Message-ID Mail answers wrongly (1.1.1, finding 
     'Mail answers another Message-ID: the message is taken when its own header holds the expected one, and the log says so; refused when the header holds another, or when Mail keeps another message under the number', `${String(a).slice(0, 80)} / ${String(b).slice(0, 60)} / ${String(c).slice(0, 60)} / ${lg.split('\n').filter((l) => /850[1-4]/.test(l)).slice(-4).join(' / ')}`);
   si.mail({ numbers: {}, givesId: {}, headerIds: {} });
 }
+
+console.log('G. The catch-up stops after 20 skips in a row, and gives way while a window is open (1.4.0, Part 2 item 4)');
+{
+  await s.stop();
+  const many = Array.from({ length: 21 }, (_, i) => 8600 + i);
+  for (const id of many) await missing(id, { date: '2026-09-12T10:00:00Z' });
+  s = await start(made, { MAILFILES_REQUEST_SECONDS: '12', MAILFILES_WINDOW_SECONDS: '4' });
+  const st = async () => String(await s.call('mail_connector_status'));
+  const until = async (test, ms = 30_000) => { const end = Date.now() + ms; for (;;) { if (await test()) return true; if (Date.now() > end) return false; await sleep(200); } };
+  // In this "Mail" every number of 8600 to 8620 belongs to another message: the check refuses each.
+  si.mail({ fetch: 'ok', fetchSlowMs: 0, numbers: Object.fromEntries(many.map((n) => [n, 8402])) }); si.forget();
+  const tok = (/confirm_token "([0-9a-f]+)"/.exec(String(await s.call('mail_fetch_missing', {}))) || [])[1];
+  await s.call('mail_fetch_missing', { confirm_token: tok });
+  const ended = await until(async () => /The catch-up of .+ ended at /.test(await st()), 90_000);
+  const asked = fetches().map((c) => Number(c.args[2])).filter((n) => n >= 8600);
+  ok(ended && /The catch-up of .+ ended at .+ STOPPED after #86\d\d: 20 messages in a row were skipped because Mail keeps another message under their numbers\. Mail may have renumbered its messages/.test(await st()) && asked.length === 20,
+    `20 skips in a row: the catch-up stops, asks for no 21st, and says that Mail may have renumbered its messages (${asked.length} asked)`, (await st()).split('\n').filter((l) => /catch-up/.test(l)).join(' | '));
+  si.mail({ numbers: {} });
+  // While a window of the connector is open on the Mac the catch-up asks Mail nothing; afterwards it goes on.
+  for (const id of [8701, 8702, 8703, 8704, 8705, 8706]) await missing(id, { date: '2026-09-13T10:00:00Z' });
+  si.mail({ fetch: 'ok', fetchSlowMs: 300 }); si.forget(); si.answer('wait');
+  const tok2 = (/confirm_token "([0-9a-f]+)"/.exec(String(await s.call('mail_fetch_missing', {}))) || [])[1];
+  await s.call('mail_fetch_missing', { confirm_token: tok2 });
+  await until(async () => fetches().length >= 1, 10_000);
+  const pre = String(await s.call('mail_delete_messages', { ids: [8501] }));
+  const del = await s.call('mail_delete_messages', { ids: [8501], confirm_token: (/confirm_token "([0-9a-f]+)"/.exec(pre) || [])[1] });
+  const shown = si.windows().map((w) => w.at).pop() || 0;
+  const during = fetches().filter((c) => c.at > shown + 1000 && c.at < shown + 3500).length;
+  const ended2 = await until(async () => /The catch-up of .+ ended at .+ Done\.$/m.test(await st()), 60_000);
+  ok(del.isError && shown > 0 && during === 0 && ended2 && fetches().length >= 6 && /\| FETCH +\| catch-up +\| waits while a window of the connector is open on the Mac/.test(String(await s.call('mail_access_log', { lines: 300 }))),
+    `while a window of the connector is open the catch-up asks Mail nothing (${during} asked then), and goes on to its end after it (${fetches().length} asked)`, String(del).slice(0, 160));
+  si.answer('yes');
+}
 await s.stop();
 done();

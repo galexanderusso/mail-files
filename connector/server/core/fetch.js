@@ -7,6 +7,7 @@ import { messageTarget, MailBusy, NotSame } from '../lib/mailapp.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 import { testSetting } from '../lib/config.js';
+import { mailboxKind } from '../lib/store.js';
 // What is left of the time the Claude app gives one request (55 s, as for making a folder), after the reply.
 export const REQUEST_MS = (Number(testSetting('MAILFILES_REQUEST_SECONDS')) || 55) * 1000 - 5000;
 
@@ -31,6 +32,8 @@ export function mayFetch(ctx, m) {
   // (1.1.2-rc.2, point 4 of the check) A mailbox that Mail does not show, or one under it: Mail cannot bring down what it
   // does not have.
   if (box.listed === false) return `"${box.label}" is a mailbox left in Mail's index that Mail does not show${box.leftRoot && box.leftRoot !== box.path ? ` (it lies under "${box.account.name}/${box.leftRoot}", which Mail does not show)` : ''}: Mail cannot bring down what it does not have`;
+  // (1.4.0-rc.4) A message scheduled with Send Later: Mail is asked nothing about it.
+  if (mailboxKind(box.segments.slice(0, 1)) === 'scheduled') return 'it is scheduled with Send Later, and Mail Files leaves such a message alone (open it in Mail by hand)';
   const mark = ctx.acting();
   if (!mark || !(mark.accounts || []).includes(box.account.id)) return `the self-check with Mail has not passed for the account "${box.account.name}" (mail_preflight with with_mail set to true, while Mail is open)`;
   return '';

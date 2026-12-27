@@ -271,6 +271,8 @@ if (script.startsWith('ui-')) {
   } else fail(`System Events got an error: a script this stand-in does not know: ${script}`);
   db.close(); process.exit(0);
 }
+// (1.5.0) The titles of the windows this Mail has open (state.titles).
+if (script === 'draft-windows') { process.stdout.write(`${(state.titles || []).map((t) => `window\t${t}`).join('\n') || 'none'}\n`); process.exit(0); }
 if (script === 'visible-windows') {
   const u = uiNow(); const list = seenWindows(u);
   const small = list.filter((w) => w.small).length;
@@ -350,8 +352,10 @@ if (script === 'accounts') {
   // (The fifth field is Mail's account type. When a test gives none, it is what Mail gives: "unknown" for an
   // Exchange account, as on a real Mac on 29 November 2026, "imap" for the others.)
   const typeOf = (a) => { if (a[4]) return a[4]; const u = (db.prepare('SELECT url FROM mailboxes WHERE url LIKE ?').get(`%://${a[0]}/%`) || { url: '' }).url; return u.startsWith('ews://') ? 'unknown' : 'imap'; };
+  // (The sixth, since 1.4.0: the full name set in Mail for the account; none unless a test gives one. Since 1.5.0 the script
+  // says before it whether Mail gave it; `null` in the sixth place: this "Mail" fails that question.)
   const shownTypes = /account type/.test(source);
-  process.stdout.write(state.accounts.map((a) => `${a[0]}\t${a[1]}\t${a[2]}\t${a[3] || ''}${shownTypes ? `\t${typeOf(a)}` : ''}`).join('\n') + '\n');
+  process.stdout.write(state.accounts.map((a) => `${a[0]}\t${a[1]}\t${a[2]}\t${a[3] || ''}${shownTypes ? `\t${typeOf(a)}` : ''}${/nameGiven/.test(source) ? `\t${a[5] === null ? 'not-given' : 'given'}` : ''}${/full name of/.test(source) ? `\t${a[5] || ''}` : ''}`).join('\n') + '\n');
 }
 else if (script === 'mailbox-listed') { const [account, ...names] = args; process.stdout.write(names.map((n) => `${n}\t${shows(account, n)}`).join('\n') + '\n'); } // (1.1.0) unlisted: the names this "Mail" does not show; (1.2.0) one it has made shows at once
 else if (script === 'inside-listed') {
@@ -408,6 +412,7 @@ else if (script === 'set-status') {
   else if (!state.renameStays) db.prepare('UPDATE mailboxes SET url = ? WHERE ROWID = ?').run(`${scheme}://${args[0]}/${newPath}`, box.id);
   process.stdout.write('done\n');
 } else if (script === 'make-mailbox') {
+  if (state.makeSlowMs) await new Promise((r) => setTimeout(r, Number(state.makeSlowMs))); // (1.4.0: a long series on iCloud and Google)
   const scheme = (db.prepare('SELECT url FROM mailboxes WHERE url LIKE ?').get(`%://${args[0]}/%`) || { url: 'imap://' }).url.split(':')[0];
   // (mailboxLate: the real Mail writes a new, empty mailbox into its index only some minutes later. Finding d of the tests on real mail.)
   if (!state.mailboxLate) db.prepare('INSERT INTO mailboxes (url, total_count, unread_count) VALUES (?, 0, 0)').run(`${scheme}://${args[0]}/${args[1].split('/').map(encodeURIComponent).join('/')}`);

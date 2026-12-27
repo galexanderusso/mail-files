@@ -4,12 +4,13 @@ import path from 'node:path';
 import { z } from 'zod';
 import { UserError } from '../lib/errors.js';
 import { RO, SAVES } from '../core/server.js';
-import { readContent, showSize } from '../lib/content.js';
+import { readContent, showSize, oneLine } from '../lib/content.js';
 import { partBytes } from '../lib/mime.js';
 import { messagesToPdf, gatherPictures, newPictureBudget } from '../lib/render.js';
 import { attachmentFileName, cleanName, messageFileName, freshName, writeFile, dayStamp } from '../lib/places.js';
 import { showAttachment, showLeftOut, readIds, plural, showDate } from '../core/show.js';
 import { FILTERS, readFilters, describeFilters } from './browse.js';
+import { fileRule, fileNotes } from '../core/ownfiles.js';
 import { whyNot } from './read.js';
 import { fetchMissing } from '../core/fetch.js';
 import { kindOf } from '../lib/kinds.js';
@@ -30,6 +31,16 @@ const UNMARKED = 'It does NOT carry the mark of having come from outside, so mac
 const careful = (kind) => `        CAREFUL: this is ${kind}. ${LATER}`;
 const short = (m) => `#${m.id} ${showDate(m.received)} ${m.fromName || m.fromAddress}: ${m.subject || '(no subject)'}`;
 
+// (1.5.3, point 2) One line on the messages that hold no attachment with any of the names asked for, with what the first five of them hold; and on
+// the names that fit nothing at all while others did. '' when there is nothing to say.
+const HOLDS_SHOWN = 5;
+function noneOfThatName(misses, asked, unused, of) {
+  if (!misses.length) return unused ? `NO ATTACHMENT OF THAT NAME: ${unused}.` : '';
+  const holds = (x) => (x.holds.length ? `It holds: ${x.holds.slice(0, 10).join('; ')}${x.holds.length > 10 ? `; and ${x.holds.length - 10} more` : ''}.` : 'It holds no attachment.');
+  const where = misses.length === 1 ? `#${misses[0].id}` : `${misses.length} of the ${plural(of, 'message')}: ${misses.map((x) => `#${x.id}`).join(', ')}`;
+  return `NO ATTACHMENT OF THAT NAME (${asked}) in ${where}. ${misses.slice(0, HOLDS_SHOWN).map((x) => `${misses.length === 1 ? '' : `#${x.id}: `}${holds(x)}`).join(' ')}${misses.length > HOLDS_SHOWN ? ` What the others hold: mail_list_attachments shows it.` : ''}`;
+}
+
 export default function register(ctx, tool) {
   // The messages a request names: by their numbers, or by conditions like those of a search.
   function pick(a, max) {
@@ -37,8 +48,10 @@ export default function register(ctx, tool) {
     const q = readFilters(a);
     const any = q.from.length || q.to.length || q.withAny.length || q.subject || q.after || q.before || q.attachmentName || q.mailbox || q.flagged != null || q.unread != null;
     if (!any) throw new UserError('Give the numbers of the messages (ids), or at least one condition such as "with", "from", "subject", dates or a mailbox.');
+    // (1.5.3, point 1) Every message that holds anything at all, pictures inside the text and signatures too.
+    const rule = q.hasAttachment ? fileRule(ctx, { any: true, name: q.attachmentName }) : null; if (rule) q.pick = rule.pick;
     const found = ctx.store.find({ ...q, limit: max, order: 'oldest' });
-    return { rows: found.rows, scope: found.scope, total: found.total };
+    return { rows: found.rows, scope: found.scope, total: found.total, notes: rule ? fileNotes(ctx, rule.said) : [] };
   }
 
   tool('mail_list_attachments', {
@@ -63,7 +76,7 @@ export default function register(ctx, tool) {
     const head = `${plural(files, 'attachment')} in ${plural(picked.rows.length, 'message')}${absent ? `; ${absent} not on this Mac` : ''}.${failed.length ? ` ${plural(failed.length, 'message')} could NOT be read (${failed.map((id) => `#${id}`).join(', ')}).` : ''}`;
     const tail = [];
     if (picked.total != null && picked.total > picked.rows.length) tail.push(`${picked.total.toLocaleString('en-GB')} messages fit; only the first 100 (oldest first) were looked at. Narrow the conditions for the rest.`);
-    tail.push(...showLeftOut(picked.scope));
+    tail.push(...showLeftOut(picked.scope), ...(picked.notes || []));
     return [head, out.length ? `\n${out.join('\n\n')}` : '', tail.length ? `\n${tail.join('\n')}` : ''].join('').trim();
   });
 
@@ -86,6 +99,9 @@ export default function register(ctx, tool) {
     const inT = ctx.places.inTresorit(dest); const over = inT ? false : Boolean(a.overwrite);
     const nameIn = (folder, name, set) => (inT ? ctx.places.freeName(folder, name, set) : freshName(name, set));
     const wanted = (a.names || []).map((n) => n.normalize('NFC').toLowerCase()).filter(Boolean);
+    // (1.5.3, point 2) A name that fits no attachment of a message is said, and what the message holds; the log names what was asked for.
+    const quoted = (list) => list.map((n) => `"${oneLine(n).slice(0, 120)}"`).join(', ');
+    const asked = wanted.length ? `; names asked for: ${quoted(a.names.filter((n) => String(n).trim()))}` : ''; const misses = []; const found = new Set();
     const taken = new Set(); const lines = []; const count = { saved: 0, replaced: 0, exists: 0, absent: 0, skipped: 0, bytes: 0, failed: [], careful: 0, unsynced: 0, numbered: 0 }; const written = [];
     const fetchedNotes = await fetchMissing(ctx, rows, 'mail_save_attachments'); // (1.1.0) what Mail has not downloaded, brought down first
     for (const m of rows) {
@@ -97,10 +113,11 @@ export default function register(ctx, tool) {
       const c = readContent(loaded.raw);
       let folder = dest;
       if (a.by_message && c.attachments.length) { const named = messageFileName(m, c.subject, c.dated); folder = ctx.places.prepare(path.join(dest, nameIn(dest, inT ? ctx.places.fitName(named) : named, taken))); }
-      const local = a.by_message ? new Set() : taken;
+      const local = a.by_message ? new Set() : taken; let fits = 0;
       for (const att of c.attachments) {
         if (att.inline && !a.include_inline && !wanted.length) { count.skipped++; continue; }
-        if (wanted.length && !wanted.some((w) => att.name.normalize('NFC').toLowerCase().includes(w))) continue;
+        const by = wanted.filter((w) => att.name.normalize('NFC').toLowerCase().includes(w)); if (wanted.length && !by.length) continue;
+        fits++; for (const w of by) found.add(w);
         if (!att.onThisMac) { mine.push(`    NOT ON THIS MAC: ${att.name}`); count.absent++; continue; }
         const bytes = partBytes(loaded.raw, att.node);
         const asSent = attachmentFileName(att.name);
@@ -115,7 +132,8 @@ export default function register(ctx, tool) {
         if (how !== 'exists') { written.push(file); const kind = kindOf(name, bytes); if (kind) { count.careful++; mine.push(careful(kind)); } }
       }
       if (mine.length) lines.push(`${short(m)}\n${mine.join('\n')}`);
-      ctx.log('SAVE', `#${m.id} ${m.subject}`, `${mine.filter((l) => /^ {4}(saved|replaced)/.test(l)).length} attachment(s) to ${ctx.places.show(folder)}`);
+      if (wanted.length && !fits) misses.push({ id: m.id, holds: c.attachments.map((x) => oneLine(x.name)) });
+      ctx.log('SAVE', `#${m.id} ${m.subject}`, `${mine.filter((l) => /^ {4}(saved|replaced)/.test(l)).length} attachment(s) to ${ctx.places.show(folder)}${wanted.length && !fits ? '; no attachment of that name' : ''}${asked}`);
       } catch (e) { // reported in its place; the others are done
         count.failed.push(m.id); lines.push(`${short(m)}\n${[...mine, `    COULD NOT BE READ: ${whyNot(e)}`].join('\n')}`);
         ctx.log('SAVE', `#${m.id} ${m.subject}`, `could not be read: ${whyNot(e)}`);
@@ -135,7 +153,9 @@ export default function register(ctx, tool) {
     if (count.exists) head.push(`${count.exists} NOT saved because a file of that name is already there (overwrite was not set).`);
     if (count.absent) head.push(`${count.absent} NOT saved because Mail has not downloaded ${count.absent === 1 ? 'it' : 'them'} to this Mac.`);
     if (count.skipped) head.push(`${plural(count.skipped, 'picture')} shown inside a message left out (set include_inline to save them too).`);
-    return `${head.join(' ')}${lines.length ? `\n\n${lines.join('\n\n')}` : ''}`.split(LATER).join(mark.problem ? UNMARKED : MARKED);
+    const none = noneOfThatName(misses, quoted(a.names || []), quoted((a.names || []).filter((n) => String(n).trim() && !found.has(n.normalize('NFC').toLowerCase()))), rows.length);
+    const top = !none ? head.join(' ') : count.saved + count.replaced ? `${head.join(' ')}\n${none}` : `${none}\n${head.join(' ')}`; // (first, when nothing was saved)
+    return `${top}${lines.length ? `\n\n${lines.join('\n\n')}` : ''}`.split(LATER).join(mark.problem ? UNMARKED : MARKED);
   });
 
   tool('mail_export_messages', {

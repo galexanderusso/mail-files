@@ -51,7 +51,12 @@ export function standIns(made) {
   const api = {
     env: { MAILFILES_MAIL_CMD: JSON.stringify([process.execPath, path.join(HERE, 'fake-mail.mjs')]), MAILFILES_CONFIRM_CMD: JSON.stringify([process.execPath, path.join(HERE, 'confirm-as-told.mjs')]), MAILFILES_MAIL_PAUSE_MS: '120',
       MAILFILES_MARK_CMD: JSON.stringify([process.execPath, path.join(HERE, 'mark-as-told.mjs')]), MARK_ANSWER_FILE: f('mark-answer.txt'), MARK_RECORD_FILE: f('mark-calls.jsonl'),
-      FAKE_MAIL_STATE: f('mail-state.json'), FAKE_MAIL_CALLS: f('mail-calls.jsonl'), CONFIRM_ANSWER_FILE: f('window-answer.txt'), CONFIRM_RECORD_FILE: f('window-shown.jsonl') },
+      FAKE_MAIL_STATE: f('mail-state.json'), FAKE_MAIL_CALLS: f('mail-calls.jsonl'), CONFIRM_ANSWER_FILE: f('window-answer.txt'), CONFIRM_RECORD_FILE: f('window-shown.jsonl'),
+      // (1.4.0) The Keychain, the browser for the Microsoft sign-in and the four hosts: stand-ins in every run. With no
+      // stand-in server named (MAILFILES_TEST_HOSTS "{}"), every connection is refused before anything is opened.
+      MAILFILES_KEYCHAIN_CMD: JSON.stringify([process.execPath, path.join(HERE, 'keychain-as-told.mjs')]), KEYCHAIN_FILE: f('keychain.json'), KEYCHAIN_CALLS: f('keychain-calls.jsonl'), KEYCHAIN_FAIL: f('keychain-fail.txt'), CONFIRM_SECRET_FILE: f('window-secrets.txt'),
+      MAILFILES_OPEN_CMD: JSON.stringify([process.execPath, path.join(HERE, 'browser-as-told.mjs')]), OPEN_ANSWER_FILE: f('browser-answer.txt'), OPEN_RECORD_FILE: f('browser-shown.jsonl'),
+      MAILFILES_TEST_HOSTS: '{}', MAILFILES_TEST_CA: path.join(path.dirname(HERE), 'fixtures', 'tls', 'servers.crt') },
     mail: (changes = {}) => { api.state = { ...api.state, ...changes }; fs.writeFileSync(f('mail-state.json'), JSON.stringify(api.state)); },
     answer: (a) => fs.writeFileSync(f('window-answer.txt'), a),
     calls: () => lines(f('mail-calls.jsonl')),
@@ -94,15 +99,15 @@ export async function addOddlyWrapped(made, { id = 505, wrap = 64 } = {}) {
 
 // Adds one ordinary message (text only, in one file) to a made-up store, in the inbox of the first account.
 // `subjectInIndex` lets the index hold another subject than the message file (the index is what the lists show).
-export async function addPlain(made, { id, subject, text, from = ['Somebody Else', 'somebody@elsewhere.example'], date = '2026-06-25T10:00:00Z', conversation = null, subjectInIndex = null, attachmentName = null, attachmentBytes = null, account = made.facts.accounts.A }) {
+export async function addPlain(made, { id, subject, text, from = ['Somebody Else', 'somebody@elsewhere.example'], date = '2026-06-25T10:00:00Z', conversation = null, subjectInIndex = null, attachmentName = null, attachmentBytes = null, account = made.facts.accounts.A, mailbox = 'INBOX', to = null, cc = null }) {
   const { buildMessage } = await part('preflight/make-store.js');
   const { DatabaseSync } = await import('node:sqlite');
-  const spec = { from, to: [['G Tester', made.facts.me.A]], subject, date, messageId: `m${id}@elsewhere.example`, text };
+  const spec = { from, to: to || [['G Tester', made.facts.me.A]], subject, date, messageId: `m${id}@elsewhere.example`, text, ...(cc ? { cc } : {}) };
   if (attachmentName) spec.attachments = [{ name: 'x', type: 'application/octet-stream', bytes: attachmentBytes || Buffer.from('%PDF-1.4 made up') }];
   let message = buildMessage(spec);
   if (attachmentName) message = Buffer.from(message.toString('latin1').replace(/name="x"/g, `name="${attachmentName}"`), 'latin1'); // a name the generator itself would not write
   const db = new DatabaseSync(made.indexFile);
-  const box = db.prepare('SELECT ROWID AS id FROM mailboxes WHERE url LIKE ?').get(`%${account}/INBOX`).id;
+  const box = db.prepare('SELECT ROWID AS id FROM mailboxes WHERE url LIKE ?').get(`%${account}/${mailbox.split('/').map(encodeURIComponent).join('/')}`).id;
   const sender = Number(db.prepare('INSERT OR IGNORE INTO addresses (address, comment) VALUES (?, ?)').run(from[1], from[0]).lastInsertRowid) || db.prepare('SELECT ROWID AS id FROM addresses WHERE address = ? AND comment = ?').get(from[1], from[0]).id;
   const subj = Number(db.prepare('INSERT INTO subjects (subject) VALUES (?)').run(subjectInIndex ?? subject).lastInsertRowid);
   const global = Number(db.prepare('INSERT INTO message_global_data (message_id, message_id_header) VALUES (?, ?)').run(id, `<${spec.messageId}>`).lastInsertRowid);
@@ -110,7 +115,7 @@ export async function addPlain(made, { id, subject, text, from = ['Somebody Else
   db.prepare('INSERT INTO messages (ROWID, sender, subject_prefix, subject, date_sent, date_received, mailbox, read, flagged, deleted, size, conversation_id, global_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?)').run(id, sender, '', subj, when, when, box, message.length, conversation ?? 8800000 + id, global);
   if (attachmentName) db.prepare('INSERT INTO attachments (message, attachment_id, name) VALUES (?, ?, ?)').run(id, '2', attachmentName);
   db.close();
-  const dir = path.join(made.vdir, account, 'INBOX.mbox', `5E0D1A7A-0000-4000-8000-${String(box).padStart(12, '0')}`, 'Data', ...(Math.floor(id / 1000) > 0 ? String(Math.floor(id / 1000)).split('').reverse() : []), 'Messages');
+  const dir = path.join(made.vdir, account, ...mailbox.split('/').map((x) => `${x}.mbox`), `5E0D1A7A-0000-4000-8000-${String(box).padStart(12, '0')}`, 'Data', ...(Math.floor(id / 1000) > 0 ? String(Math.floor(id / 1000)).split('').reverse() : []), 'Messages');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${id}.emlx`), Buffer.concat([Buffer.from(`${message.length}\n`), message, Buffer.from('<?xml version="1.0"?><plist version="1.0"><dict><key>flags</key><integer>1</integer></dict></plist>\n')]));
   return { id, message };
@@ -118,12 +123,13 @@ export async function addPlain(made, { id, subject, text, from = ['Somebody Else
 
 // Starts the connector under test on a made-up store. Every place it could look for the real thing is set: the
 // store, the list of accounts, the data folder, the home folder, the Mail application and the permission window.
-export async function start(made, env = {}) {
+// `server`: another version than the one under test (suite 13: going back to 1.5.2).
+export async function start(made, env = {}, server = SERVER) {
   const si = made.standIns || (made.standIns = standIns(made));
   // (A tester may name the fonts for the PDF, for a computer whose own fonts lack a script: MAILFILES_PDF_FONTS.)
   const all = { PATH: process.env.PATH || '', TZ: 'UTC', MAILFILES_TRESORIT_CLOSED: 'Vault/Closed to Mail Files; Second Tresor/Keys', MAILFILES_PDF_FONTS: process.env.MAILFILES_PDF_FONTS, MAILFILES_MAIL_ROOT: made.mailFolder, MAILFILES_ACCOUNTS_DB: made.accountsFile, MAILFILES_DATA_DIR: made.data, MAILFILES_HOME_DIR: made.home, MAILFILES_INDEX_DELAY_MS: '999999', ...si.env, ...env };
   for (const k of Object.keys(all)) if (all[k] === undefined || all[k] === null) delete all[k]; // a test can take a setting away by giving it no value
-  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER], stderr: 'pipe', env: all });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [server], stderr: 'pipe', env: all });
   const client = new Client({ name: 'tests', version: '1' }, { capabilities: {} });
   let err = '';
   await client.connect(transport);

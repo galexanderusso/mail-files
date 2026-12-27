@@ -13,7 +13,7 @@ const places = await part('lib/places.js');
 const { readContent } = await part('lib/content.js');
 const { messagesToPdf } = await part('lib/render.js');
 const { pdfTextOf } = await part('preflight.js');
-const { pdfFonts, tresoritClosed } = await part('lib/config.js');
+const { pdfFonts, listSetting } = await part('lib/config.js');
 const { TextIndex } = await part('lib/textindex.js');
 const { MailStore, fold } = await part('lib/store.js');
 const eq = (a, b, name) => ok(JSON.stringify(a) === JSON.stringify(b), name, `got ${JSON.stringify(a)} expected ${JSON.stringify(b)}`);
@@ -146,10 +146,8 @@ eq(places.attachmentFileName('C:\\Users\\x\\report.docx'), 'report.docx', 'a Win
 { const t = new Set(); eq([places.freshName('a.pdf', t), places.freshName('A.PDF', t), places.freshName('a.pdf', t), places.freshName('b', t), places.freshName('b', t)], ['a.pdf', 'A (2).PDF', 'a (3).pdf', 'b', 'b (2)'], 'the second file of a name gets (2), whatever its capitals'); }
 {
   { // 1.3.1: the program names no folder of its own; the folders closed to Mail Files come from the setting only.
-    const was = process.env.MAILFILES_TRESORIT_CLOSED; const got = [];
-    for (const v of [undefined, '', '   ', '${user_config.tresorit_closed}', 'none', 'NONE', 'Vault/Keys; /Second Tresor/Old/ ;']) { if (v === undefined) delete process.env.MAILFILES_TRESORIT_CLOSED; else process.env.MAILFILES_TRESORIT_CLOSED = v; got.push(tresoritClosed()); }
-    if (was === undefined) delete process.env.MAILFILES_TRESORIT_CLOSED; else process.env.MAILFILES_TRESORIT_CLOSED = was;
-    eq(got, [[], [], [], [], [], [], ['Vault/Keys', 'Second Tresor/Old']], 'no folder of Tresorit is closed by the program itself: an empty setting (or none) closes no folder, and the setting alone names the closed folders');
+    const got = [undefined, '', '   ', '${user_config.tresorit_closed}', ' ; ', 'none', 'NONE', 'Vault/Keys; /Second Tresor/Old/ ;'].map((v) => { const x = listSetting(v); return [x.state, ...x.list]; });
+    eq(got, [['empty'], ['empty'], ['empty'], ['empty'], ['empty'], ['none'], ['none'], ['filled', 'Vault/Keys', 'Second Tresor/Old']], 'no folder of Tresorit is closed by the program itself: an empty setting (or none) names none, and the two are told apart (1.5.3)');
   }
   const p = places.makePlaces({ home: made.home, dataDir: made.data, mailFolder: made.mailFolder, tresorit: [path.join(made.home, 'Library', 'CloudStorage', 'Tresorit-made-up')], closed: ['Vault/Closed to Mail Files', 'Second Tresor/Keys'] });
   const refused = (to, sub) => { try { p.folder(to, sub); return ''; } catch (e) { return e.message; } };
@@ -172,6 +170,13 @@ eq(places.attachmentFileName('C:\\Users\\x\\report.docx'), 'report.docx', 'a Win
   { const set = new Set(); fs.writeFileSync(path.join(made.home, 'Tresors', 'Vault', 'Case 12', 'a.pdf'), 'old'); fs.writeFileSync(path.join(made.home, 'Tresors', 'Vault', 'Case 12', 'b (2).eml'), 'old'); const dir = path.join(made.home, 'Tresors', 'Vault', 'Case 12');
     eq([p.freeName(dir, 'a.pdf', set), p.freeName(dir, 'a.pdf', set), p.freeName(dir, 'b', set, ['.eml', '.pdf']), p.freeName(dir, 'b', set, ['.eml', '.pdf']), p.freeName(dir, 'c.txt', set)], ['a (2).pdf', 'a (3).pdf', 'b', 'b (3)', 'c.txt'], 'inside Tresorit a name that is taken on disk gets a number, and so does one whose other ending is taken');
     eq([p.fitName('2026-07-01 1000 A - Fwd file.part_1'), p.fitName('~$Correspondence'), p.fitName('Notes.tmp'), p.fitName('Ordinary name'), p.unusable('Thumbs.db') !== '', p.unusable('report.pdf')], ['2026-07-01 1000 A - Fwd file part_1', 'Correspondence', 'Notes tmp', 'Ordinary name', true, ''], 'a name the connector makes up itself is made fit for Tresorit; an ordinary name is left as it is'); }
+  // (1.4.0-rc.4, point 10) The working folders of the connectors.
+  { const names = ['TresoritConnector', 'MacFilesConnector', 'MailFilesConnector', 'LedgerFilesConnector', 'RustDataSearch']; for (const n of names) fs.mkdirSync(path.join(made.home, n, 'transfer'), { recursive: true });
+    fs.symlinkSync(path.join(made.home, 'TresoritConnector', 'transfer'), path.join(made.home, 'Documents', 'to a connector')); fs.mkdirSync(path.join(made.home, 'Documents', 'TresoritConnector')); fs.writeFileSync(path.join(made.home, 'TresoritConnector', 'transfer', 'made up.pdf'), 'x');
+    const said = [...names.flatMap((n) => [refused(n), refused(`${n}/transfer`), refused(n, 'New')]), refused('tresoritconnector/Transfer'), refused('Documents/to a connector')];
+    ok(said.every((x) => /the working folder of a connector, into which Mail Files saves nothing\./.test(x)) && !names.some((n) => fs.existsSync(path.join(made.home, n, 'New'))), 'nothing is saved into the working folder of a connector: itself, anything inside it, a new folder, whatever the capitals, and through a link', said.filter((x) => !/working folder/.test(x)).join(' | '));
+    let fromTransfer = ''; try { fromTransfer = p.file('TresoritConnector/transfer/made up.pdf').name; } catch (e) { fromTransfer = e.message; }
+    ok(refused('Documents/TresoritConnector') === '' && fromTransfer === 'made up.pdf', 'a folder of that name elsewhere is an ordinary folder; and a file may still be attached from the transfer folder of Tresorit Files', refused('Documents/TresoritConnector')); }
   ok(/Library folder/.test(refused('Library/Preferences')) && /hidden/.test(refused('.ssh')) && /hidden/.test(refused('Documents/.git/x')), 'the Library and hidden folders are refused');
   ok(/own data folder/.test(refused(made.data)) && /outside your home folder/.test(refused('/etc')) && /outside your home folder/.test(refused('/')), "the connector's data folder and places outside the home folder are refused");
   ok(/application/.test(refused('Documents/Thing.app/Contents')) && /Name a folder/.test(refused('~')), 'an application, and the home folder itself, are refused');

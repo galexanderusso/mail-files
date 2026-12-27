@@ -41,7 +41,8 @@ export function messageTarget(m) {
   // compares it with Mail's own, and Mail keeps two blanks in a row where the lists show one.)
   return [box.account.local ? '' : box.account.id, box.path, m.id, m.messageId || '', m.subjectAsStored ?? m.subject ?? '', m.received ? Math.round((Date.now() - m.received.getTime()) / 1000) : 0];
 }
-export const NOT_OPEN = 'Mail is not open. Drafts and changes are made by Mail itself, so Mail has to be open. Reading and searching work without it.';
+// (1.5.0) Not everything that writes goes through Mail any more: the sentence speaks of this request only, and names what does not.
+export const NOT_OPEN = 'Mail is not open, and this goes through Mail, so Mail has to be open. Reading and searching work without it, and so do drafts of an account whose credential is set, and folders on an Exchange account signed in to Microsoft.';
 export const SCRIPT_FOLDER = SCRIPTS;
 
 // A series of requests, one after the other. The first failure ends it: what was done stays done, the rest is

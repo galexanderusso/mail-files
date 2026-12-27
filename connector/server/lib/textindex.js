@@ -6,6 +6,9 @@ import { openDatabase } from './store.js';
 import { PDF_PICTURES, PDF_LETTERS, PDF_OLDER } from './docs/why.js';
 
 const FORMAT = '2'; // raised when the index has to be built again from scratch
+// By which reading of names and pictures a message was looked at for the own list of files. A message looked at by an earlier one is looked at once more.
+// 1: 1.5.3-rc.1. 2: since 1.5.3-rc.2 (names in encoded words written with percent signs; pictures the text gives as <name>).
+const LOOK = 2;
 
 export class TextIndex {
   constructor(dir) { this.dir = dir; this.file = path.join(dir, 'search.sqlite'); this.db = null; this.problem = ''; }
@@ -36,6 +39,16 @@ export class TextIndex {
       // once both tables are complete), 'handover-list' and 'handover-applied'. The format of the index stays '2'.
       db.exec(`CREATE TABLE IF NOT EXISTS handover_messages (id INTEGER PRIMARY KEY, received INTEGER NOT NULL, sent INTEGER NOT NULL, sender_name TEXT NOT NULL, sender_address TEXT NOT NULL, recipients TEXT NOT NULL, mailbox INTEGER NOT NULL, message_id TEXT NOT NULL, thread TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS handover_mailboxes (number INTEGER PRIMARY KEY, account_id TEXT NOT NULL, account TEXT NOT NULL, mailbox TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL);`);
+      // Mail Files' own list of files (1.5.3): own_looked, one row for each message looked at, with what it was then (stamp: date and mailbox;
+      // mid: its Message-ID; disk: size and date of its file), state ('whole'; 'part' when a file of it is not on this Mac; 'absent'; 'failed') and how
+      // many files, pictures inside the text and other parts it holds; own_files, one row for each of those (place: see lib/content.js). A version
+      // before 1.5.3 does not look at them, and they do not raise the format: raised, going back would build the whole index again. look: see LOOK above;
+      // 1.5.3-rc.1 made the table without it, and writes its rows without it, so that they count as looked at by the first reading.
+      db.exec(`CREATE TABLE IF NOT EXISTS own_looked (msg INTEGER PRIMARY KEY, stamp TEXT NOT NULL, mid TEXT NOT NULL, disk TEXT NOT NULL, state TEXT NOT NULL, files INTEGER NOT NULL, pictures INTEGER NOT NULL, others INTEGER NOT NULL, look INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS own_files (id INTEGER PRIMARY KEY, msg INTEGER NOT NULL, part TEXT NOT NULL, name TEXT NOT NULL, folded TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER, place TEXT NOT NULL, here INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS own_files_msg ON own_files (msg);`);
+      const hasLook = () => db.prepare("SELECT 1 AS x FROM pragma_table_info('own_looked') WHERE name = 'look'").get();
+      if (!hasLook()) try { db.exec('ALTER TABLE own_looked ADD COLUMN look INTEGER NOT NULL DEFAULT 1'); } catch (e) { if (!hasLook()) throw e; } // (another copy may have done it in the same moment)
       db.prepare("INSERT OR IGNORE INTO info (key, value) VALUES ('format', ?)").run(FORMAT);
       return db;
     };
@@ -111,8 +124,46 @@ export class TextIndex {
     return { ready: val('handover') === '1', rows: Number(n.rows) - Number(n.extra), docs: Number(n.docs), applied: val('handover-applied') || '' };
   }
   removeFiles(id) { const db = this.open(); db.prepare('DELETE FROM filetexts WHERE rowid IN (SELECT id FROM files WHERE msg = ?)').run(id); db.prepare('DELETE FROM files WHERE msg = ?').run(id); }
-  remove(id) { const db = this.open(); this.removeFiles(id); db.prepare('DELETE FROM texts WHERE rowid = ?').run(id); db.prepare('DELETE FROM docs WHERE id = ?').run(id); db.prepare('DELETE FROM handover_messages WHERE id = ?').run(id); }
-  clear() { const db = this.open(); db.exec("DELETE FROM texts; DELETE FROM docs; DELETE FROM filetexts; DELETE FROM files; DELETE FROM handover_messages; DELETE FROM info WHERE key = 'handover';"); }
+  remove(id) { const db = this.open(); this.removeFiles(id); db.prepare('DELETE FROM texts WHERE rowid = ?').run(id); db.prepare('DELETE FROM docs WHERE id = ?').run(id); db.prepare('DELETE FROM handover_messages WHERE id = ?').run(id); this.removeOwn(id); }
+  clear() { const db = this.open(); db.exec("DELETE FROM texts; DELETE FROM docs; DELETE FROM filetexts; DELETE FROM files; DELETE FROM handover_messages; DELETE FROM own_files; DELETE FROM own_looked; DELETE FROM info WHERE key = 'handover';"); }
+  // ---- The own list of files (1.5.3) ----
+  // look: { stamp, mid, disk, state, list: [{ part, name, folded, kind, size, place, here }] } (core/ownfiles.js).
+  putOwn(id, look) {
+    const db = this.open(); const n = (p) => look.list.filter((x) => x.place === p).length; const files = n('file'); const pictures = n('picture');
+    db.prepare('DELETE FROM own_files WHERE msg = ?').run(id);
+    db.prepare('INSERT OR REPLACE INTO own_looked (msg, stamp, mid, disk, state, files, pictures, others, look) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, look.stamp, look.mid, look.disk, look.state, files, pictures, look.list.length - files - pictures, LOOK);
+    const ins = db.prepare('INSERT INTO own_files (msg, part, name, folded, kind, size, place, here) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const f of look.list) ins.run(id, String(f.part), f.name, f.folded, f.kind, f.size == null ? null : Number(f.size), f.place, f.here ? 1 : 0);
+    // Names a version before 1.5.3 kept as it could not read them ("=?utf-8?B?...?="): put right, without a document being read again.
+    if (!look.list.length) return;
+    const was = db.prepare('SELECT files FROM texts WHERE rowid = ?').get(id);
+    if (was && String(was.files).includes('=?')) db.prepare('UPDATE texts SET files = ? WHERE rowid = ?').run(look.list.map((f) => f.name).join(' '), id);
+    for (const r of db.prepare("SELECT id, part FROM files WHERE msg = ? AND instr(name, '=?') > 0").all(id)) { const f = look.list.find((x) => String(x.part) === r.part); if (f) db.prepare('UPDATE files SET name = ? WHERE id = ?').run(f.name.slice(0, 300), r.id); }
+  }
+  removeOwn(id) { const db = this.open(); db.prepare('DELETE FROM own_files WHERE msg = ?').run(id); db.prepare('DELETE FROM own_looked WHERE msg = ?').run(id); }
+  // What the list says of the messages given (null: of all). Map: number -> { stamp, mid, disk, state, files, pictures, others, older (looked at by an
+  // earlier reading: see LOOK) }.
+  looked(ids = null) {
+    const list = ids && ids.map(Number).filter(Number.isSafeInteger); const m = new Map();
+    for (const r of this.open().prepare(`SELECT msg, stamp, mid, disk, state, files, pictures, others, look FROM own_looked${list ? ` WHERE msg IN (${list.join(',')})` : ''}`).iterate()) m.set(Number(r.msg), { stamp: r.stamp, mid: r.mid, disk: r.disk, state: r.state, files: Number(r.files), pictures: Number(r.pictures), others: Number(r.others), older: Number(r.look) < LOOK });
+    return m;
+  }
+  // The files of the messages given. Map: number -> [{ part, name, folded, place, here }], in the order of the message.
+  ownFiles(ids) {
+    const m = new Map(); const list = ids.map(Number).filter(Number.isSafeInteger);
+    for (const r of this.open().prepare(`SELECT msg, part, name, folded, place, here FROM own_files WHERE msg IN (${list.join(',')}) ORDER BY id`).iterate()) { const k = Number(r.msg); if (!m.has(k)) m.set(k, []); m.get(k).push({ part: r.part, name: r.name, folded: r.folded, place: r.place, here: Boolean(r.here) }); }
+    return m;
+  }
+  // The messages with a file whose name holds these letters (as lib/store.js folds them).
+  ownNamed(folded) { return new Set(this.open().prepare('SELECT DISTINCT msg FROM own_files WHERE instr(folded, ?) > 0').all(folded).map((r) => Number(r.msg))); }
+  ownStats() {
+    const db = this.open(); const by = {}; let looked = 0; let files = 0; let pictures = 0;
+    for (const r of db.prepare('SELECT state, COUNT(*) AS n, SUM(files) AS f, SUM(pictures) AS p FROM own_looked GROUP BY state').all()) { by[r.state] = Number(r.n); looked += Number(r.n); files += Number(r.f); pictures += Number(r.p); }
+    const older = Number(db.prepare('SELECT COUNT(*) AS n FROM own_looked WHERE look < ?').get(LOOK).n);
+    // (Of the messages in part: those that lack a file, not only a picture inside the text or the proof of a signature.)
+    const lack = Number(db.prepare("SELECT COUNT(*) AS n FROM own_looked l WHERE l.state = 'part' AND EXISTS (SELECT 1 FROM own_files f WHERE f.msg = l.msg AND f.place = 'file' AND f.here = 0)").get().n);
+    return { looked, older, whole: by.whole || 0, part: by.part || 0, absent: by.absent || 0, failed: by.failed || 0, files, pictures, lack };
+  }
   // When the reading of attachments is switched off: their words leave the index. Returns true when there were any.
   dropFiles() {
     const db = this.open();

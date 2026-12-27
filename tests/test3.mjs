@@ -37,7 +37,7 @@ for (const wal of [true, false]) {
   ok(askedOfMail === 0, `${kind}: the whole session, self-check included, asked nothing of the Mail application`, String(askedOfMail));
   ok(!diff(before, during).length, `${kind}: while the connector is running, too, nothing has appeared beside Mail's index and nothing has changed (no lock file, no helper file)`, diff(before, during).slice(0, 4).join(' | '));
   ok(!diff(before, after).length, `${kind}: no file under Library was created, changed, renamed or removed (${before.length} entries compared by size, time and content)`, diff(before, after).slice(0, 4).join(' | '));
-  ok(fs.readdirSync(made.base).filter((n) => !/^(mail-state\.json(\.ui)?|mail-calls\.jsonl(\.switch)?|window-answer\.txt|window-shown\.jsonl|mark-answer\.txt|mark-calls\.jsonl)$/.test(n)).sort().join() === 'Library,data,home', `${kind}: the connector wrote only into its data folder and the folders it was asked to save in`, fs.readdirSync(made.base).join());
+  ok(fs.readdirSync(made.base).filter((n) => !/^(mail-state\.json(\.ui)?|mail-calls\.jsonl(\.switch)?|window-answer\.txt|window-shown\.jsonl|mark-answer\.txt|mark-calls\.jsonl|keychain(-calls\.jsonl|\.json)|browser-(answer\.txt|shown\.jsonl))$/.test(n)).sort().join() === 'Library,data,home', `${kind}: the connector wrote only into its data folder and the folders it was asked to save in`, fs.readdirSync(made.base).join());
   ok(!fs.existsSync(`${made.indexFile}-shm`) && !fs.existsSync(`${made.indexFile}-wal`) && fs.readdirSync(path.join(made.vdir, 'MailData')).join() === 'Envelope Index', `${kind}: no helper file appeared beside Mail's index`);
 }
 

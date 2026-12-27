@@ -1,9 +1,10 @@
 // Tools that find messages: the accounts and mailboxes, the search, and what came in lately.
 import { z } from 'zod';
-import { showBoxName } from '../lib/store.js';
+import { showBoxName, SCHEDULED_SAYS } from '../lib/store.js';
 import { UserError } from '../lib/errors.js';
 import { RO } from '../core/server.js';
 import { indexProgress, readingAttachments } from '../core/background.js';
+import { fileRule, fileNotes, shownFiles } from '../core/ownfiles.js';
 import { COVERED, NOT_COVERED } from '../lib/docs/read.js';
 import { showMessage, showLeftOut, readDate, readPeople, plural, showDay } from '../core/show.js';
 
@@ -14,13 +15,13 @@ export const FILTERS = {
   from: people.optional().describe('Sender: a name, an address, or a domain such as example.com. Several values must all hold.'),
   to: people.optional().describe('Recipient (To, Cc or Bcc): a name, an address or a domain.'),
   with: people.optional().describe('A person or domain on either side, as sender or as recipient. Several values, as a list or separated by ";": any of them.'),
-  subject: z.string().optional().describe('Words that occur in the subject. Capitals and accents make no difference. "Words in quotes" must occur together.'),
+  subject: z.string().optional().describe('Words that occur in the subject. Capitals and accents make no difference. "Words in quotes" must occur together. "RE:", "FW:", "Fwd:" and the like at the beginning are not looked at: an answer is found with its original.'),
   after: z.string().optional().describe('Received on or after this day, written as 2026-03-01.'),
   before: z.string().optional().describe('Received on or before this day, written as 2026-03-31.'),
-  has_attachment: z.boolean().optional().describe('true: only messages with attachments. false: only messages without.'),
+  has_attachment: z.boolean().optional().describe('true: only messages with attachments. false: only messages without. Pictures inside the text (logos, signatures) and the proof of a signed message do not count as attachments, nor does an invitation without a file name.'),
   attachment_name: z.string().optional().describe('Part of the name of an attachment, for example "invoice" or ".xlsx".'),
   account: z.string().optional().describe('Name of one account, as mail_list_accounts shows it. Left out: all accounts.'),
-  mailbox: z.string().optional().describe('Name of one mailbox, for example "INBOX", "Sent" or "Clients/Smith". Naming Trash, Junk or Drafts is the way to look inside them.'),
+  mailbox: z.string().optional().describe('Name of one mailbox, for example "INBOX", "Sent" or "Clients/Smith". Naming Trash, Junk, Drafts or "Send Later" is the way to look inside them.'),
   unread: z.boolean().optional().describe('true: unread only. false: read only.'),
   flagged: z.boolean().optional().describe('true: flagged only.'),
   direction: z.enum(['sent', 'received']).optional().describe('Only mail the user sent, or only mail the user received.'),
@@ -45,10 +46,10 @@ export function describeFilters(a) {
 }
 
 // The list of messages a search gives, with the lines that tell the reader how to go on.
-export function showList(ctx, found, { offset = 0, passages = null, inFiles = null } = {}) {
+export function showList(ctx, found, { offset = 0, passages = null, inFiles = null, name = '' } = {}) {
   const ids = found.rows.map((m) => m.id);
-  const recipients = ctx.store.recipients(ids); const names = ctx.store.attachmentNames(ids);
-  return found.rows.map((m) => { try { return showMessage(m, { recipients: recipients.get(m.id) || [], attachmentNames: names.get(m.id) || [], passage: passages ? passages.get(m.id) || '' : '', inFiles: inFiles ? inFiles.get(m.id) || [] : [] }); } catch (e) { return `#${m.id}  could not be shown: ${e.message}`; } }).join('\n\n');
+  const recipients = ctx.store.recipients(ids); const files = shownFiles(ctx, found.rows, { name });
+  return found.rows.map((m) => { try { return showMessage(m, { recipients: recipients.get(m.id) || [], files: files.get(m.id), passage: passages ? passages.get(m.id) || '' : '', inFiles: inFiles ? inFiles.get(m.id) || [] : [] }); } catch (e) { return `#${m.id}  could not be shown: ${e.message}`; } }).join('\n\n');
 }
 
 export default function register(ctx, tool) {
@@ -63,6 +64,9 @@ export default function register(ctx, tool) {
     for (const acc of accounts) {
       const marks = [];
       if (acc.user && acc.user.toLowerCase() !== acc.name.toLowerCase() && !acc.name.includes(acc.user)) marks.push(acc.user);
+      // (1.4.0, Part 2 item 8) An account removed from Mail, and the mailboxes Mail does not have as the server does,
+      // are marked here too, as the status names them.
+      if (acc.removed) marks.push("REMOVED from Mail on this Mac: its mail is in Mail's store only; read only, never changed");
       if (acc.off) marks.push('SWITCHED OFF in Mail on this Mac: not covered');
       else if (acc.enabled === false) marks.push('switched off in Mail, covered because the settings say so');
       if (acc.noIndex) marks.push('on the "do not index" list');
@@ -73,7 +77,7 @@ export default function register(ctx, tool) {
         if (!n && b.kind === 'other' && acc.mailboxes.some((x) => x.path.startsWith(`${b.path}/`))) { out.push(`    ${b.path}/`); continue; }
         total += n;
         const kind = { trash: 'Trash', junk: 'Junk', drafts: 'Drafts', sent: 'sent mail', outbox: 'Outbox' }[b.kind];
-        out.push(`    ${showBoxName(b.path)}   ${plural(n, 'message')}${unread ? `, ${unread.toLocaleString('en-GB')} unread` : ''}${kind ? `   [${kind}]` : ''}${b.noIndex && !acc.noIndex ? '   [do not index]' : ''}`);
+        out.push(`    ${b.kind === 'scheduled' ? SCHEDULED_SAYS : showBoxName(b.path)}   ${plural(n, 'message')}${unread ? `, ${unread.toLocaleString('en-GB')} unread` : ''}${kind ? `   [${kind}]` : ''}${b.noIndex && !acc.noIndex ? '   [do not index]' : ''}${acc.removed ? '' : b.listed === false ? "   [left in Mail's index: Mail does not show it]" : b.onServer === false ? '   [no identifier of the Exchange server: nothing is moved into it]' : ''}`);
       }
     }
     if (!accounts.length) out.push('Mail has no accounts with stored mail on this Mac.');
@@ -85,7 +89,7 @@ export default function register(ctx, tool) {
 
   tool('mail_search', {
     title: 'Search messages',
-    description: 'Find messages by any mix of: words inside the message or inside its attached documents (text), sender, recipient, a person or domain on either side, subject, dates, attachment, account, mailbox, unread, flagged. All conditions given must hold. Covers all accounts switched on in Mail, sent and received, without Trash, Junk and Drafts unless asked. Newest first.',
+    description: 'Find messages by any mix of: words inside the message or inside its attached documents (text), sender, recipient, a person or domain on either side, subject, dates, attachment, account, mailbox, unread, flagged. All conditions given must hold. Covers all accounts switched on in Mail, sent and received, without Trash, Junk, Drafts and Send Later unless asked. Newest first.',
     inputSchema: {
       text: z.string().optional().describe('Words that occur in the subject, the text, the names of sender and recipients or the names of attachments, or inside one attached document (PDF with text in it, Word, Excel, PowerPoint, plain text, CSV, RTF, HTML; not scans or pictures). All words must occur; "words in quotes" must occur together; a word ending in * finds every word beginning so.'),
       ...FILTERS,
@@ -119,14 +123,16 @@ export default function register(ctx, tool) {
       }
     }
     q.limit = limit; q.offset = offset; q.order = a.oldest_first ? 'oldest' : 'newest';
+    // (1.5.3, point 1) By attachment: Mail Files' own list of files and Mail's index together.
+    const rule = q.hasAttachment != null || q.attachmentName ? fileRule(ctx, { has: q.hasAttachment ?? null, name: q.attachmentName }) : null; if (rule) q.pick = rule.pick;
     const found = ctx.store.find(q);
     if (text) { passages = ctx.index.passages(text, found.rows.map((m) => m.id)); if (ctx.attachments) inFiles = ctx.index.filePassages(text, found.rows.map((m) => m.id)); }
     ctx.log('SEARCH', describeFilters(a), `${found.total} found, ${found.rows.length} shown`);
     const head = found.total === 0 ? 'No message found.' : `${plural(found.total, 'message')} found${found.total > found.rows.length ? `; showing ${offset + 1} to ${offset + found.rows.length}` : ''}.`;
     const tail = [];
     if (found.total > offset + found.rows.length) tail.push(`More: call again with offset ${offset + found.rows.length}.`);
-    tail.push(...showLeftOut(found.scope), ...notes);
-    return [head, found.rows.length ? `\n${showList(ctx, found, { passages, inFiles })}` : '', tail.length ? `\n${tail.join('\n')}` : ''].join('').trim();
+    tail.push(...showLeftOut(found.scope), ...notes, ...(rule ? fileNotes(ctx, rule.said, found.rows.map((m) => m.id)) : []));
+    return [head, found.rows.length ? `\n${showList(ctx, found, { passages, inFiles, name: q.attachmentName })}` : '', tail.length ? `\n${tail.join('\n')}` : ''].join('').trim();
   });
 
   tool('mail_recent', {

@@ -9,6 +9,7 @@ import { PDF_PICTURES, PDF_LETTERS } from '../lib/docs/why.js';
 import { showLongDate, dateLine } from '../lib/render.js';
 import { showMessage, showAttachment, showLeftOut, readDate, readPeople, readIds, plural, showDay, showDate, drawMarker } from '../core/show.js';
 import { FILTERS } from './browse.js';
+import { shownFiles } from '../core/ownfiles.js';
 import { needWhole, fetchMissing, REQUEST_MS } from '../core/fetch.js';
 
 // Why a message could not be read, for a reply that goes on with the others.
@@ -44,11 +45,11 @@ export function showWhole(ctx, piece, { max = 20000, offset = 0, brief = false, 
   if (c.bcc.length) head.push(`Bcc: ${showPeople(c.bcc)}`);
   if (c.replyTo.length && showPeople(c.replyTo) !== showPeople(c.from)) head.push(`Reply-To: ${showPeople(c.replyTo)}`);
   head.push(`Date: ${dateLine(m, c)}`);
-  const marks = [m.isDraft ? 'draft' : m.isSent ? 'sent' : 'received', m.mailboxLabel];
+  const marks = [m.isScheduled ? 'scheduled' : m.isDraft ? 'draft' : m.isSent ? 'sent' : 'received', m.mailboxLabel];
   if (!m.read && !m.isSent) marks.push('unread'); if (m.flagged) marks.push('flagged'); if (m.deleted) marks.push('marked as deleted');
   head.push(`Mailbox: ${marks.join(' | ')}`);
   if (!brief && c.messageId) head.push(`Message-ID: ${c.messageId}`);
-  if (c.attachments.length) { head.push(`Attachments (${c.attachments.length}):`); for (const a of c.attachments) head.push(`  ${showAttachment(a)}`); }
+  if (c.attachments.length) { const inText = c.attachments.filter((x) => x.place === 'picture').length; head.push(`Attachments (${c.attachments.length}${!inText ? '' : inText === c.attachments.length ? `, ${inText === 1 ? 'a picture' : 'all pictures'} inside the text` : `, of these ${plural(inText, 'picture inside the text', 'pictures inside the text')}`}):`); for (const a of c.attachments) head.push(`  ${showAttachment(a)}`); }
   if (loaded.missing.length) head.push(`INCOMPLETE: ${plural(loaded.missing.length, 'attachment')} of this message ${loaded.missing.length === 1 ? 'is' : 'are'} not on this Mac (${loaded.missing.map((x) => oneLine(x.name)).join(', ')}). Opening the message in Mail downloads ${loaded.missing.length === 1 ? 'it' : 'them'}.`);
   if (!c.text) return { text: [...head, '', `----- message #${m.id} has no text [${mark}] -----`].join('\n'), onThisMac: true, more: false, content: c, loaded };
   const piece2 = c.text.slice(offset, offset + max);
@@ -226,15 +227,15 @@ export default function register(ctx, tool) {
     const limit = a.limit || 100; const offset = a.offset || 0;
     const shown = new Set(flat.slice(offset, offset + limit).map((m) => m.id));
     const ids = [...shown];
-    const recipients = ctx.store.recipients(ids); const names = ctx.store.attachmentNames(ids);
+    const recipients = ctx.store.recipients(ids); const names = shownFiles(ctx, flat.filter((m) => shown.has(m.id)));
     const out = [];
     // (The line that begins each thread carries the marker of this reply: subjects and names are the senders' words.)
-    const mark = drawMarker(flat.filter((m) => shown.has(m.id)).flatMap((m) => [m.subject, m.fromName, m.fromAddress, ...(recipients.get(m.id) || []).flatMap((r) => [r.name, r.address]), ...(names.get(m.id) || [])]));
+    const mark = drawMarker(flat.filter((m) => shown.has(m.id)).flatMap((m) => [m.subject, m.fromName, m.fromAddress, ...(recipients.get(m.id) || []).flatMap((r) => [r.name, r.address]), ...names.get(m.id).files]));
     threads.forEach((t, i) => {
       const part = t.filter((m) => shown.has(m.id));
       if (!part.length) return;
       out.push(`--- Thread ${i + 1} of ${threads.length} [${mark}]: ${t[0].subject.replace(/^((re|fw|fwd|aw|res|enc)\s*:\s*)+/i, '') || '(no subject)'}  (${plural(t.length, 'message')}, ${showDay(t[0].received)}${t.length > 1 ? ` to ${showDay(t[t.length - 1].received)}` : ''})`);
-      for (const m of part) out.push(safely(m, '  ', () => showMessage(m, { recipients: recipients.get(m.id) || [], attachmentNames: names.get(m.id) || [], indent: '  ' })) + (m.copies ? `\n      (${plural(m.copies, 'further copy', 'further copies')} of this message in other mailboxes not shown)` : ''));
+      for (const m of part) out.push(safely(m, '  ', () => showMessage(m, { recipients: recipients.get(m.id) || [], files: names.get(m.id), indent: '  ' })) + (m.copies ? `\n      (${plural(m.copies, 'further copy', 'further copies')} of this message in other mailboxes not shown)` : ''));
     });
     ctx.log('CORRESP', who.join('; '), `${flat.length} message(s) in ${threads.length} thread(s), ${ids.length} shown`);
     if (!flat.length) return [`No correspondence found with ${who.join(', ')}.`, ...showLeftOut(found.scope)].join('\n');

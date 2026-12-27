@@ -106,11 +106,14 @@ export async function makeByWindow(mail, { accountName, accountId = '', inside =
   // 0. A main window just opened: held back until it has settled and the menu item is enabled.
   let item = rules.w.item; let enabled = rules.w.enabled;
   if (openedAt) {
-    const until = Math.min(openedAt + (SETTLE_SECONDS + 5) * 1000, deadline - FILL_SECONDS * 1000);
+    const full = openedAt + (SETTLE_SECONDS + 5) * 1000;
+    const until = Math.min(full, deadline - FILL_SECONDS * 1000);
     const s = await settledAndEnabled(mail, { look: seen, openedAt, until, w: rules.w });
     ({ item, enabled } = s.w);
     times.settled = s.settled;
     if (!item) throw new UserError(`${done.join('\n')}\nMail's menu Mailbox has no item "New Mailbox". Nothing was clicked.`);
+    // (1.4.0, Part 2 item 19) When the request's time ended the wait before its full length, the reply says so.
+    if (!enabled && until < full) throw new UserError(`${done.join('\n')}\nThe item "${item}" of Mail's menu Mailbox was not yet enabled when the time the Claude app gives one request ran low, ${Math.max(0, Math.round((until - openedAt) / 1000))} seconds after opening the main window (it may be waited for up to ${SETTLE_SECONDS + 5}). Nothing was clicked. Mail's main window is open now: ask again.`);
     if (!enabled) throw new UserError(`${done.join('\n')}\nThe item "${item}" of Mail's menu Mailbox did not become enabled within ${SETTLE_SECONDS + 5} seconds of opening the main window. Nothing was clicked. Click once into Mail's main window and ask again.`);
     if (Date.now() < openedAt + SETTLE_SECONDS * 1000) throw new UserError(`${done.join('\n')}\nToo little of the time the Claude app gives one request was left to let the new main window settle. Nothing was clicked. Ask again: Mail's main window is open now.`);
   }

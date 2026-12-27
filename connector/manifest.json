@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "mail-files",
   "display_name": "Mail Files",
-  "version": "1.3.1",
+  "version": "1.5.3",
   "description": "Read, search and export the mail that Apple Mail has stored on this Mac, prepare drafts, and mark, move or delete messages with your permission. It cannot send.",
-  "long_description": "Connects Claude to the mail that Apple Mail keeps on this Mac. Finds messages by sender, recipient, domain, subject, date, attachment and by words inside them, across all accounts, sent and received. Reads a message or a whole thread, gathers everything exchanged with a list of people or domains in date order, saves attachments exactly as they were sent, and exports messages as .eml (the record copy; it says for each message whether it is the file as Mail stored it or was put together from parts) and as PDF. For all of this it reads Mail's own files directly and never writes to them: it works from a private copy of Mail's index kept in its own data folder, so reading works whether Mail is open or closed and puts no load on Mail. It can also prepare a new, reply or forward draft and leave it in Drafts for you to send yourself, mark messages as read or flagged, and move messages or move them to the Trash. Those are done by asking the Mail application, one small request at a time, and only while Mail is open. Moving and deleting need your approval each time, as a click in a window on this Mac after a preview; deleting means moving to the Trash, and nothing is ever erased. The connector cannot send mail: it has no function for it. Saved attachments are marked as having come from outside, as Mail marks them, so that macOS asks before a saved program is opened. Every action is written to an access log on this Mac. It makes no network connections and never handles passwords. It needs Full Disk Access for Claude (System Settings, Privacy & Security), because macOS protects Mail's folder, and permission to control Mail for drafts and changes. Until its self-check has passed on your Mac, drafts and changes are switched off and the connector only reads.",
+  "long_description": "Connects Claude to the mail that Apple Mail keeps on this Mac. Finds messages by sender, recipient, domain, subject, date, attachment and by words inside them, across all accounts, sent and received. Reads a message or a whole thread, gathers everything exchanged with a list of people or domains in date order, saves attachments exactly as they were sent, and exports messages as .eml (the record copy; it says for each message whether it is the file as Mail stored it or was put together from parts) and as PDF. For all of this it reads Mail's own files directly and never writes to them: it works from a private copy of Mail's index kept in its own data folder, so reading works whether Mail is open or closed and puts no load on Mail. It can also prepare a new, reply or forward draft and leave it in Drafts for you to send yourself, change a draft that is there already (for an account whose credential is set), mark messages as read or flagged, move messages or move them to the Trash, and make, rename and delete mailboxes. Marks and moves are done by asking the Mail application, one small request at a time, and only while Mail is open. Drafts and mailboxes are done the same way, unless you set a credential for the account: then Mail Files places and changes drafts for iCloud, Google and Exchange straight on the account's server, and makes, renames and deletes Exchange folders there. Moving, deleting and every change to a mailbox need your approval each time, as a click in a window on this Mac after a preview. So does changing a draft, on every account: a new version is placed and read back, and only then the old one goes to the Trash (on Exchange to Deleted Items), and the reply says whether Mail shows the new version yet. Deleting a message means moving it to the Trash, and no message is ever erased. Deleted for good is only an empty mailbox, which cannot be undone. The connector cannot send mail: it has no function for it. Saved attachments are marked as having come from outside, as Mail marks them, so that macOS asks before a saved program is opened. Every action is written to an access log on this Mac. Network: without a credential it makes no network connection. With one it connects over TLS to these five hosts and nothing else: imap.mail.me.com and imap.gmail.com for drafts on iCloud and Google, graph.microsoft.com and login.microsoftonline.com for drafts and folders on Exchange, and outlook.office365.com for the larger files of a draft on Exchange; for the Microsoft sign-in, which opens in your browser, it listens for a moment on 127.0.0.1 on this Mac. Passwords: you type an app password for iCloud or Google into the connector's own window on this Mac, never into the chat. It is kept, like the Microsoft sign-in, in the Mac's Keychain only; any program running under your account can read it there, and such a password opens the whole mailbox. It needs Full Disk Access for Claude (System Settings, Privacy & Security), because macOS protects Mail's folder, and permission to control Mail for drafts and changes. Until its self-check has passed on your Mac, drafts and changes are switched off and the connector only reads.",
   "author": {
     "name": "Gustavo Alexander-Russo"
   },
@@ -24,7 +24,9 @@
         "MAILFILES_BACKGROUND_INDEX": "${user_config.background_index}",
         "MAILFILES_ATTACHMENTS": "${user_config.read_attachments}",
         "MAILFILES_INCLUDE_OFF": "${user_config.include_switched_off}",
-        "MAILFILES_TRESORIT_CLOSED": "${user_config.tresorit_closed}"
+        "MAILFILES_TRESORIT_CLOSED": "${user_config.tresorit_closed}",
+        "MAILFILES_MS_APP_ID": "${user_config.ms_app_id}",
+        "MAILFILES_MS_TENANT_ID": "${user_config.ms_tenant_id}"
       }
     }
   },
@@ -71,7 +73,11 @@
     },
     {
       "name": "mail_create_draft",
-      "description": "Create a new, reply or forward draft in Mail and leave it in Drafts. Never sends"
+      "description": "Create a new, reply or forward draft and leave it in Drafts: on the server for an account whose credential is set, otherwise through Mail. Never sends"
+    },
+    {
+      "name": "mail_change_draft",
+      "description": "Change a draft that is there already, instead of making a second one: its subject, text, recipients or files. As a new version, after a click on the Mac, with the old one moved to the Trash (on Exchange to Deleted Items). Never sends"
     },
     {
       "name": "mail_set_status",
@@ -87,15 +93,15 @@
     },
     {
       "name": "mail_create_mailbox",
-      "description": "Make new mailboxes, one or up to 10 at once, at the top level of a mail account or inside a mailbox of it: by Mail's scripting on iCloud, Google and other IMAP accounts (on those at the top level only), through Mail's own window \"New Mailbox\" on an Exchange account; after a preview and a click on the Mac"
+      "description": "Make new mailboxes, one or up to 10 at once, at the top level of a mail account or inside a mailbox of it: by Mail's scripting on iCloud, Google and other IMAP accounts (on those at the top level only), through Mail's own window \"New Mailbox\" on an Exchange account, or through Microsoft Graph when that account is signed in; after a preview and a click on the Mac"
     },
     {
       "name": "mail_rename_mailbox",
-      "description": "Rename a mailbox at the top level of an iCloud, Google or other IMAP account, after a preview and a click on the Mac; on an Exchange account it gives the identifier for the Microsoft 365 connector"
+      "description": "Rename a mailbox of an iCloud or Google account, or at the top level of another IMAP account, after a preview and a click on the Mac; on an Exchange account it renames through Microsoft Graph when that account is signed in, and otherwise gives the identifier for the Microsoft 365 connector"
     },
     {
       "name": "mail_delete_mailbox",
-      "description": "Delete empty mailboxes, one or up to 10 at once, on iCloud, Google and Exchange accounts, through Mail's own menu item \"Delete Mailbox\u2026\", after a preview and a click on the Mac. Cannot be undone; never a mailbox that holds a message or another mailbox"
+      "description": "Delete empty mailboxes, one or up to 10 at once, on iCloud, Google and Exchange accounts, through Mail's own menu item \"Delete Mailbox…\", or, on an Exchange account signed in, through Microsoft Graph, after a preview and a click on the Mac. Cannot be undone through Mail Files; never a mailbox that holds a message or another mailbox"
     },
     {
       "name": "mail_mailbox_server_id",
@@ -104,6 +110,14 @@
     {
       "name": "mail_fetch_missing",
       "description": "Counts what Mail has not downloaded and, with your yes, brings it down in the background; changes nothing in Mail"
+    },
+    {
+      "name": "mail_set_credential",
+      "description": "Set the app password of an iCloud or Google account, typed in a window on this Mac, or the Microsoft sign-in of an Exchange account, in your browser; never in the chat; kept in the Keychain"
+    },
+    {
+      "name": "mail_forget_credential",
+      "description": "Remove the app password or the Microsoft sign-in of an account from the Keychain, with your approval in a window on this Mac"
     },
     {
       "name": "mail_connector_status",
@@ -143,7 +157,7 @@
     "no_index": {
       "type": "string",
       "title": "Do not index (optional)",
-      "description": "Accounts and mailboxes that are never read into the search index and never searched, separated by semicolons. An entry is the name of an account, or an account and a mailbox. Example: Old Account; Work/Archive/2019. Left empty, nothing is kept out.",
+      "description": "Accounts and mailboxes that are never read into the search index and never searched, separated by semicolons. An entry is the name of an account, or an account and a mailbox. Example: Old Account; Work/Archive/2019. Write none to keep nothing out. Left empty after it was filled in before, Mail Files keeps to the list it noted and says so.",
       "required": false
     },
     "background_index": {
@@ -170,7 +184,19 @@
     "tresorit_closed": {
       "type": "string",
       "title": "Folders in Tresorit closed to Mail Files (optional)",
-      "description": "Folders inside Tresorit in which Mail Files saves nothing and from which it attaches nothing, separated by semicolons. Each begins with the name of its tresor, for example: Vault/Passwords; Archive tresor. If left empty, no folder is closed.",
+      "description": "Folders inside Tresorit in which Mail Files saves nothing and from which it attaches nothing, separated by semicolons. Each begins with the name of its tresor, for example: Vault/Passwords; Archive tresor. Write none to close no folder. Left empty after it was filled in before, Mail Files keeps the folders it noted closed and says so.",
+      "required": false
+    },
+    "ms_app_id": {
+      "type": "string",
+      "title": "Microsoft sign-in: the app ID (optional)",
+      "description": "For an Exchange account: the Application (client) ID of the app \"Mail Files\" that your organisation registered, as its administrator gives it. Left empty, drafts and folders on Exchange go through Mail, as in 1.3.0.",
+      "required": false
+    },
+    "ms_tenant_id": {
+      "type": "string",
+      "title": "Microsoft sign-in: the organisation ID (optional)",
+      "description": "For an Exchange account: the Directory (tenant) ID of your organisation, as its administrator gives it, together with the app ID above.",
       "required": false
     }
   }

@@ -115,10 +115,14 @@ export async function deleteByMenu(mail, { accountId, accountName, segments, lab
   // enabled, as "New Mailbox" is (rc.12), within SETTLE_SECONDS + 5 of opening it and while the time to delete is left.
   let w;
   if (openedAt) {
-    const s = await settledAndEnabled(mail, { look: windows, openedAt, until: Math.min(openedAt + (SETTLE_SECONDS + 5) * 1000, deadline - (QUESTION_SECONDS + DELETE_NEEDS_SECONDS) * 1000) });
+    const full = openedAt + (SETTLE_SECONDS + 5) * 1000;
+    const until = Math.min(full, deadline - (QUESTION_SECONDS + DELETE_NEEDS_SECONDS) * 1000);
+    const s = await settledAndEnabled(mail, { look: windows, openedAt, until });
     times.settled = s.settled;
     if (!s.w) { if (s.error instanceof SwitchOff) throw s.error; return nothing(`Mail's windows could not be read (${s.error ? s.error.message : 'no answer'}).`); }
     w = s.w;
+    // (1.4.0, Part 2 item 19) When the request's time ended the wait before its full length, the reply says so.
+    if (calm(w) && w.item && !w.enabled && until < full) return nothing(`The item "${w.item}" of Mail's menu Mailbox was not yet enabled when the time the Claude app gives one request ran low, ${Math.max(0, Math.round((until - openedAt) / 1000))} seconds after opening the main window (it may be waited for up to ${SETTLE_SECONDS + 5}). Mail's main window is open now: ask again.`, 'the request\'s time ran low before the menu item was enabled');
     if (calm(w) && w.item && !w.enabled) return nothing(`The item "${w.item}" of Mail's menu Mailbox did not become enabled within ${SETTLE_SECONDS + 5} seconds of opening the main window.`);
   } else {
     try { w = await windows(mail); } catch (e) { if (e instanceof SwitchOff) throw e; return nothing(`Mail's windows could not be read (${e.message}).`); }

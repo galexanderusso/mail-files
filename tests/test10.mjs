@@ -200,6 +200,19 @@ console.log('D. Every guard: anything not as expected, and nothing is deleted');
   const never = await go({ account: 'Personal', name: 'Window 5' });
   ok(never.isError && /did not become enabled within 12 seconds of opening the main window\. Nothing was clicked\. Nothing was deleted\./.test(never) && !asked().includes('ui-click-delete') && boxRow(B, 'ews', 'Window 5') !== null,
     '... and one that does not become enabled: nothing clicked, nothing deleted', never);
+  // (1.4.0, Part 2 item 18) "Keep" after Mail Files had opened Mail's main window: the reply says it stays open.
+  si.windowsOfMail({ switch: 'on', viewers: 0 }); si.forget(); si.answer('no');
+  const keptOpen = await go({ account: 'Personal', name: 'Window 5' });
+  ok(keptOpen.isError && /chose "Keep" in the window on the Mac\. Nothing was changed\. Mail Files had opened Mail's main window before asking \(Mail had none open\); that window stays open\./.test(keptOpen) && asked().includes('open-viewer') && !asked().includes('ui-click-delete') && boxRow(B, 'ews', 'Window 5') !== null,
+    '"Keep" after Mail Files had opened Mail\'s main window: nothing deleted, and the reply says that window stays open (Part 2, item 18)', keptOpen);
+  si.answer('yes');
+  // (1.4.0, Part 2 item 19) The request's time ends the wait for the menu item before its 12 seconds: said so.
+  await s.stop(); s = await start(made, { MAILFILES_REQUEST_SECONDS: '29' });
+  si.windowsOfMail({ switch: 'on', viewers: 0, settleMs: 60000 }); si.forget();
+  const cutShort = await go({ account: 'Personal', name: 'Window 5' });
+  ok(cutShort.isError && /was not yet enabled when the time the Claude app gives one request ran low, \d+ seconds after opening the main window \(it may be waited for up to 12\)\. Mail's main window is open now: ask again\. Nothing was clicked\. Nothing was deleted\./.test(cutShort) && !asked().includes('ui-click-delete') && boxRow(B, 'ews', 'Window 5') !== null,
+    '... and when the request\'s time ends that wait sooner, the reply says that the time ran low (Part 2, item 19)', cutShort);
+  await s.stop(); s = await start(made);
   // (1.3.0-rc.4, point 2 of the check of rc.3) The window on the Mac answered more than 12 seconds after Mail Files
   // opened the main window, as a person reading it may: the wait for the menu item still makes its look, and the
   // mailbox is deleted. rc.3 made no look then and stopped with "Mail's windows could not be read".
@@ -281,7 +294,7 @@ console.log('E. Several, and the time one request is given');
 console.log('F. What is said about it');
 {
   const st = String(await call('mail_connector_status'));
-  ok(/^ {2}deleting mailboxes: an empty one, or up to 10 at once, on iCloud, Google and Exchange accounts, through Mail's own menu item "Delete Mailbox…"; never a standard mailbox, never one that holds a message or a mailbox, never "On My Mac"\. It cannot be undone\.$/m.test(st), 'the status says what deleting a mailbox does and does not', (st.match(/^ {2}deleting.*$/m) || [''])[0]);
+  ok(/^ {2}deleting mailboxes: an empty one, or up to 10 at once, on iCloud, Google and Exchange accounts, through Mail's own menu item "Delete Mailbox…", or through Microsoft Graph on an Exchange account signed in to Microsoft in Mail Files; never a standard mailbox, never one that holds a message or a mailbox, never "On My Mac"\. It cannot be undone\.$/m.test(st), 'the status says what deleting a mailbox does and does not', (st.match(/^ {2}deleting.*$/m) || [''])[0]);
   const { tools } = await s.client.listTools();
   const t = tools.find((x) => x.name === 'mail_delete_mailbox');
   ok(t && /Deletes empty mailboxes/.test(t.description) && /cannot be undone/.test(t.description) && /Never answer it yourself through control of the screen/.test(t.description) && t.annotations && t.annotations.destructiveHint === true, 'the tool says it deletes only empty mailboxes, that it cannot be undone, and is marked as one that destroys', t ? t.description : 'no such tool');
