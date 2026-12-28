@@ -1,3 +1,5 @@
+<img src="connector/icon.png" width="96" alt="Mail Files icon">
+
 # Mail Files: a connector between Claude and the mail that Apple Mail keeps on your Mac
 
 Lets Claude work with your e-mail as Apple Mail has stored it on your Mac: find messages by sender, recipient,
